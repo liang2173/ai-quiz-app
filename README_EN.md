@@ -61,14 +61,14 @@ Three methods:
 
 1. **Choice** — Build basic recognition; advance after 2 consecutive correct answers (reduced to 1 when retrying after short-answer demotion)
 2. **Fill-in-blank** — Reinforce key terminology recall; supports multi-blank questions with independent input fields
-3. **Short-answer** — Train full content reproduction (self-assess with optional appeal); wrong answers return you to choice level with relaxed requirements
+3. **Short-answer** — Train full content reproduction (self-assess with optional appeal); wrong answers return you to the previous available level with relaxed requirements
 4. **Mastered** — Marked complete; auto-reviews after configurable interval (default 2 days for exam mode)
 
 ### Data Safety
 
 - All data stored locally in browser LocalStorage
-- Automatic `.json` backup download on every AI import
-- Manual export/import with multi-project detection (restore all or merge)
+- Automatic `.json` backup download on every AI import (including question images)
+- Manual export/import with multi-project detection (restore all or merge), including question images
 
 ### Mock Exam
 

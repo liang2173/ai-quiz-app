@@ -15,8 +15,9 @@ function questionImagesHtml(q, kp) {
   const parts = [];
   imgs.forEach(im => {
     const rec = imageBank[im.id];
-    if (rec && rec.dataUrl) {
-      parts.push('<img src="' + rec.dataUrl + '" alt="图' + (im.marker || '') + '" title="图' + (im.marker || '') + '">');
+    const src = rec && safeImageDataUrl(rec.dataUrl);
+    if (src) {
+      parts.push('<img src="' + escapeHtml(src) + '" alt="图' + escapeHtml(im.marker || '') + '" title="图' + escapeHtml(im.marker || '') + '">');
     }
   });
   return parts.length ? '<div class="q-images">' + parts.join('') + '</div>' : '';
@@ -52,7 +53,7 @@ function questionBodyHtml(q, o) {
   const oninput = exam ? ' oninput="examSaveInput()"' : '';
   const submitLabel = opt.submitLabel || '提交';
 
-  let html = `<div class="question-type-badge ${badgeClass(q.type, q)}" style="display:inline-block;margin-bottom:8px;">${typeLabel}</div>`;
+  let html = `<div class="question-type-badge ${badgeClass(q.type, q)}" style="display:inline-block;margin-bottom:8px;">${escapeHtml(typeLabel)}</div>`;
   if (shared) {
     html += `<div><span class="shared-note">🔗 共用选项题 · 共 ${q.subs.length} 小题（整组算一道题）</span></div>`;
   } else if (q.shared) {
@@ -229,11 +230,15 @@ function normalizeQuestionItem(raw, idx) {
     if (part && typeof part === 'object') {
       if (part.img !== undefined && part.img !== null) {
         const v = part.img;
+        const inlineUrl = typeof v === 'string' ? safeImageDataUrl(v)
+          : (v && typeof v === 'object' ? safeImageDataUrl(v.dataUrl) : '');
         // 图自带 base64（一站式 JSON）：直接收下，不用再配 imgN 文件
-        if (typeof v === 'string' && /^data:image\//i.test(v)) {
-          inlineImages.push({ dataUrl: v, marker: images.length + inlineImages.length + 1 });
-        } else if (v && typeof v === 'object' && typeof v.dataUrl === 'string' && /^data:image\//i.test(v.dataUrl)) {
-          inlineImages.push({ dataUrl: v.dataUrl, marker: images.length + inlineImages.length + 1, name: v.name || '' });
+        if (inlineUrl) {
+          inlineImages.push({
+            dataUrl: inlineUrl,
+            marker: images.length + inlineImages.length + 1,
+            name: (v && typeof v === 'object' && v.name) ? String(v.name) : ''
+          });
         } else {
           images.push(String(v));
         }
@@ -267,12 +272,12 @@ function normalizeQuestionItem(raw, idx) {
   };
 
   if (kind === 'single' || kind === 'multi') {
-    item.options = (raw.options || []).map(o => normOptionText(o)).filter(Boolean);
+    item.options = (Array.isArray(raw.options) ? raw.options : []).map(o => normOptionText(o)).filter(Boolean);
     item.multi = kind === 'multi';
     if (!item.options.length) { res.reason = '选择题没有选项'; return res; }
   } else if (kind === 'shared') {
-    const subs = (raw.subquestions || []).map(s => String(s == null ? '' : s).trim()).filter(Boolean);
-    item.options = (raw.options || []).map(o => normOptionText(o)).filter(Boolean);
+    const subs = (Array.isArray(raw.subquestions) ? raw.subquestions : []).map(s => String(s == null ? '' : s).trim()).filter(Boolean);
+    item.options = (Array.isArray(raw.options) ? raw.options : []).map(o => normOptionText(o)).filter(Boolean);
     if (!subs.length) { res.reason = '共用选项题没有小题'; return res; }
     if (!item.options.length) { res.reason = '共用选项题没有选项'; return res; }
     const letters = parseSharedAnswerString(answer, subs.length);
@@ -297,7 +302,7 @@ function normalizeQuestionItem(raw, idx) {
       item.subs = gestalt.map((g, i) => ({
         subNo: String(g.no || ('(' + (i + 1) + ')')),
         text: '',
-        options: g.options.map(o => normOptionText(o)).filter(Boolean),
+        options: (Array.isArray(g.options) ? g.options : []).map(o => normOptionText(o)).filter(Boolean),
         answer: ansLetters[i] || ''
       }));
       if (!item.subs.every(s => s.answer)) item.needsAnswer = true;
@@ -889,11 +894,17 @@ function examKp() {
   return examKpOf(examState && examState.list[examState.idx]);
 }
 
+function examIsActive() {
+  return !!(examState && !examState.submitted && !examState.result
+    && Array.isArray(examState.list) && examState.list.length > 0);
+}
+
 function startExam(kpId) {
   const kp = proj().kps.find(k => k.id === kpId);
   if (!kp) return;
   const list = drillAllQuestions(kp).filter(x => !x.q.needsAnswer);
   if (!list.length) { toast('这组没有能判分的题（可能都待补答案）', 'error'); return; }
+  if (examIsActive() && !confirm('当前有一场考试还没交卷，开始新考试会放弃它。是否继续？')) return;
   if (examState && examState.timer) clearInterval(examState.timer);
   if (drillState && drillHasProgress(drillState)) drillSaveProgress();   // 去考试前把练习进度留住
   drillState = null;
@@ -1260,12 +1271,12 @@ function renderExamResult() {
     const selfBtns = r.sc.auto ? '' : `
       <div class="btn-row" style="margin-top:8px;align-items:center;">
         <span style="font-size:.82rem;color:var(--text-muted);">对照参考答案给自己填分（0 ~ ${fmtScore(r.sc.full)} 分，踩中得分点就给分，答错不倒扣）：</span>
-        <input type="number" id="examSelf-${q.id}" class="exam-self-input" min="0" max="${fmtScore(r.sc.full)}" step="0.5" value="${r.selfTier ? fmtScore(r.sc.earned) : ''}" placeholder="0~${fmtScore(r.sc.full)}" onchange="examSelfCustom('${q.id}')">
+        <input type="number" id="examSelf-${escapeHtml(q.id)}" class="exam-self-input" min="0" max="${fmtScore(r.sc.full)}" step="0.5" value="${r.selfTier ? fmtScore(r.sc.earned) : ''}" placeholder="0~${fmtScore(r.sc.full)}" onchange="examSelfCustom(${jsStr(q.id)})">
         <span style="font-size:.82rem;color:var(--text-muted);">/ ${fmtScore(r.sc.full)} 分</span>
       </div>`;
     return `<div class="exam-row">
       <div class="exam-row-head">
-        <span class="question-type-badge ${badgeClass(q.type, q)}">${typeLabel}</span>
+        <span class="question-type-badge ${badgeClass(q.type, q)}">${escapeHtml(typeLabel)}</span>
         <span style="font-size:.8rem;color:var(--text-muted);">第 ${i + 1} 题${q.num ? ' · 原题号 ' + escapeHtml(q.num) : ''}</span>
         ${scoreLine}
       </div>
@@ -1305,10 +1316,10 @@ function renderExamResult() {
       ${isPaper
         ? `<button class="btn btn-primary" onclick="paperAgain()">🎲 再抽一份</button>
            <button class="btn btn-ghost" onclick="exitExam()">返回列表</button>
-           ${badCount ? `<button class="btn" onclick="paperRetry('${st.paper.id}', true)">🎯 只重做错的（${badCount} 题）</button>` : ''}`
-        : `<button class="btn btn-primary" onclick="startExam('${kp.id}')">🔁 再做一遍</button>
+           ${badCount ? `<button class="btn" onclick="paperRetry(${jsStr(st.paper.id)}, true)">🎯 只重做错的（${badCount} 题）</button>` : ''}`
+        : `<button class="btn btn-primary" onclick="startExam(${jsStr(kp.id)})">🔁 再做一遍</button>
            <button class="btn btn-ghost" onclick="exitExam()">返回列表</button>
-           <button class="btn btn-ghost" onclick="startDrill('${kp.id}','weak')">🎯 去练没全对的</button>`}
+           <button class="btn btn-ghost" onclick="startDrill(${jsStr(kp.id)},'weak')">🎯 去练没全对的</button>`}
       <button class="btn btn-ghost" onclick="paperPrintWindow(false)" title="按这份卷子的题序和选项顺序打印空白卷">🖨 打印空白卷</button>
       <button class="btn btn-ghost" onclick="paperPrintWindow(true)" title="卷子后面另起一页附参考答案与解析">🖨 打印答案版</button>
     </div>

@@ -702,7 +702,7 @@ async function doGenerate(text) {
       const cQ = kp.questions.choice?.length || 0;
       const fQ = kp.questions.fill_blank?.length || 0;
       const sQ = kp.questions.short_answer?.length || 0;
-      const tags = (kp.tags || []).join(' · ');
+    const tags = (Array.isArray(kp.tags) ? kp.tags : []).join(' · ');
       html += `<div class="ai-summary-card">
         <div class="ai-summary-card-title">${escapeHtml(kp.content || tags || '(未命名)')}</div>
         <div class="ai-summary-card-meta">
@@ -739,7 +739,7 @@ async function doGenerate(text) {
     autoBackup();
     toast(`导入完成！${allNewKPs.length} 个知识点已加入"${proj().name}"（已自动备份）`, 'success');
   } catch (e) {
-    status.innerHTML = `❌ ${e.message}`;
+    status.innerHTML = `❌ ${escapeHtml(e.message)}`;
     status.style.color = 'var(--danger)';
     panel.style.display = 'none';
     summary.style.display = 'none';
@@ -771,27 +771,44 @@ function manualImport() {
   switchTab('drill');
 }
 
+// 单项目导出时只带它引用到的图片，进度卡和题库迁移都不怕丢图
+function collectProjectImages(p) {
+  const out = {};
+  projectImageIds(p).forEach(id => {
+    const rec = imageBank[id];
+    if (rec && safeImageDataUrl(rec.dataUrl)) out[id] = rec;
+  });
+  return out;
+}
+// 导入备份里的图片：replace=true 用于覆盖恢复，false 只补本机没有的图片
+function loadImagesFrom(obj, replace) {
+  if (replace) imageBank = {};
+  if (!obj || typeof obj !== 'object') return 0;
+  let added = 0;
+  Object.keys(obj).forEach(k => {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') return;
+    const rec = obj[k];
+    if (!rec || typeof rec !== 'object') return;
+    const dataUrl = safeImageDataUrl(rec.dataUrl);
+    if (!dataUrl) return;
+    if (!replace && Object.prototype.hasOwnProperty.call(imageBank, k)) return;
+    imageBank[k] = { dataUrl: dataUrl, name: String(rec.name || '') };
+    added++;
+  });
+  return added;
+}
+
 function exportData() {
-  const exportObj = { type: 'full_backup', projects: data.projects, activeProjectId: data.activeProjectId, version: '3.0', exportedAt: new Date().toISOString() };
-  const blob = new Blob([JSON.stringify(exportObj, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = backupFileName('全部项目', new Date());
-  a.click();
-  URL.revokeObjectURL(url);
+  const exportObj = { type: 'full_backup', projects: data.projects, activeProjectId: data.activeProjectId, images: imageBank, version: '3.0', exportedAt: new Date().toISOString() };
+  downloadJSON(exportObj, backupFileName('全部项目', new Date()));
   toast('全部项目已导出，请妥善保存此文件', 'success');
 }
 
 function exportCurrentProject() {
   const p = proj();
   if (!p || (p.kps || []).length === 0) { toast('当前项目没有知识点，无需导出', 'error'); return; }
-  const exportObj = { type: 'single_project', projectName: p.name, project: p, version: '3.0', exportedAt: new Date().toISOString() };
-  const blob = new Blob([JSON.stringify(exportObj, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = backupFileName(p.name, new Date());
-  a.click();
-  URL.revokeObjectURL(url);
+  const exportObj = { type: 'single_project', projectName: p.name, project: p, images: collectProjectImages(p), version: '3.0', exportedAt: new Date().toISOString() };
+  downloadJSON(exportObj, backupFileName(p.name, new Date()));
   toast('"' + p.name + '" 已导出（不含其他项目进度）', 'success');
 }
 
@@ -1003,14 +1020,9 @@ function applyProgressCard(card) {
 // Silent auto-backup — no toast, just downloads (always full backup for safety)
 function autoBackup() {
   try {
-    const exportObj = { type: 'full_backup', projects: data.projects, activeProjectId: data.activeProjectId, version: '3.0', exportedAt: new Date().toISOString() };
-    const blob = new Blob([JSON.stringify(exportObj, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
+    const exportObj = { type: 'full_backup', projects: data.projects, activeProjectId: data.activeProjectId, images: imageBank, version: '3.0', exportedAt: new Date().toISOString() };
     const cur = data.projects.find(p => p.id === data.activeProjectId) || data.projects[0];
-    a.href = url; a.download = backupFileName(cur && cur.name, new Date());
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadJSON(exportObj, backupFileName(cur && cur.name, new Date()));
   } catch(e) { /* silent fail */ }
 }
 
@@ -1047,7 +1059,7 @@ function importData(event) {
         );
         if (!choice) {
           // Add as new project — preserves all existing projects untouched
-          if (!p.id) p.id = uid();
+          if (!p.id || data.projects.some(pr => pr.id === p.id)) p.id = uid();
           // Ensure unique name
           const existingNames = data.projects.map(pr => pr.name);
           let finalName = pName;
@@ -1056,6 +1068,7 @@ function importData(event) {
           p.name = finalName;
           data.projects.push(p);
           data.activeProjectId = p.id;
+          if (loadImagesFrom(imported.images, false)) saveImageBank();
           data.currentKP = null; data.currentQuestion = null;
           saveData(data);
           renderBank(); renderStudy(); updateTopBar();
@@ -1065,6 +1078,7 @@ function importData(event) {
         // Merge into current — 逐条取优，不覆盖
         const mergeRes = mergeProjectInto(proj(), p);
         proj().coolingPool = [];
+        if (loadImagesFrom(imported.images, false)) saveImageBank();
         data.currentKP = null; data.currentQuestion = null;
         saveData(data);
         renderBank(); renderStudy(); updateTopBar();
@@ -1077,6 +1091,7 @@ function importData(event) {
         const doMerge = confirm('检测到 ' + imported.projects.length + ' 个项目的完整备份。\n\n"确定" = 合并（推荐，保留本机进度，逐条取优）\n"取消" = 其他处理方式');
         if (doMerge) {
           const r = mergeAllProjects(imported.projects);
+          if (loadImagesFrom(imported.images, false)) saveImageBank();
           data.currentKP = null; data.currentQuestion = null;
           saveData(data);
           renderBank(); renderStudy(); updateTopBar();
@@ -1086,6 +1101,8 @@ function importData(event) {
         if (confirm('是否改为「覆盖恢复」？\n\n"确定" = 用备份替换本机全部数据（会丢弃本机现有进度）\n"取消" = 不导入')) {
           data.projects = imported.projects;
           data.activeProjectId = imported.activeProjectId || imported.projects[0].id;
+          loadImagesFrom(imported.images, true);
+          saveImageBank();
           data.currentKP = null; data.currentQuestion = null;
           saveData(data);
           renderBank(); renderStudy(); updateTopBar();
@@ -1112,6 +1129,7 @@ function importData(event) {
       assignBatches(importKPs);
       proj().kps = proj().kps.concat(importKPs);
       proj().coolingPool = [];
+      if (loadImagesFrom(imported.images, false)) saveImageBank();
       saveData(data);
       renderBank(); renderStudy(); updateTopBar();
       toast('已导入 ' + importKPs.length + ' 个知识点', 'success');
@@ -1126,12 +1144,24 @@ function importData(event) {
 function clearAll() {
   const p = proj();
   if (!confirm('确定要清空项目"' + p.name + '"的所有题库数据吗？此操作不可恢复！')) return;
+  const removedImgs = projectImageIds(p);
+  const stillUsed = new Set();
+  data.projects.forEach(other => {
+    if (other.id === p.id) return;
+    projectImageIds(other).forEach(imgId => stillUsed.add(imgId));
+  });
+  let cleaned = 0;
+  removedImgs.forEach(imgId => {
+    if (stillUsed.has(imgId)) return;
+    if (imageBank[imgId]) { delete imageBank[imgId]; cleaned++; }
+  });
+  if (cleaned) saveImageBank();
   p.kps = [];
   p.coolingPool = [];
   p.lastKilled = null;
   p._celebrated = false;
   p.activeBatch = 1;
-  p.stats = { today: todayStr, count: 0, correct: 0, attempts: 0 };
+  p.stats = { today: todayKey(), count: 0, correct: 0, attempts: 0 };
   saveData(data);
   renderBank(); renderStudy(); updateTopBar();
   toast('项目"' + p.name + '"的数据已清空', 'info');

@@ -64,14 +64,21 @@ function saveData(d) {
   // localStorage 只当快速启动缓存；写满后不再反复弹窗，交给 IndexedDB
   if (!_lsDisabled) {
     try {
-      localStorage.setItem(BACKUP_KEY, json);
+      // 备份保存的是“上一版成功写入的数据”，别把刚写的坏数据也当成备份
+      const prev = localStorage.getItem(STORE_KEY);
+      if (prev && prev !== json) localStorage.setItem(BACKUP_KEY, prev);
       localStorage.setItem(STORE_KEY, json);
     } catch(e) {
       _lsDisabled = true;
       toast('localStorage 已满，后续进度自动存到 IndexedDB（容量更大）', 'warning');
     }
   }
-  idbPut('kv', 'main', d).catch(() => {});
+  idbPut('kv', 'main', d).catch(e => {
+    if (_idbWarned) return;
+    _idbWarned = true;
+    console.error('IndexedDB 保存失败', e);
+    try { toast('IndexedDB 写入失败，当前进度可能没有保存，请尽快导出备份', 'error'); } catch (_) {}
+  });
 }
 
 // Active project helper — always returns a valid project, creating one if needed
@@ -109,6 +116,7 @@ const DB_NAME = 'quiz_app_db';
 const DB_VER = 1;
 let _dbPromise = null;
 let _lsDisabled = false;
+let _idbWarned = false;
 let _idbSaveTimer = null;
 
 function openAppDB() {
@@ -194,5 +202,12 @@ async function loadDataAsync() {
 
 let data = { projects: [], activeProjectId: null };
 let settings = loadSettings();
-const todayStr = new Date().toDateString();
-
+function todayKey() { return new Date().toDateString(); }
+function ensureToday(p) {
+  if (!p.stats) p.stats = { today: todayKey(), count: 0, correct: 0, attempts: 0 };
+  if (p.stats.today !== todayKey()) {
+    p.stats.today = todayKey();
+    p.stats.count = 0;
+  }
+  return p;
+}

@@ -136,10 +136,16 @@ function renderStudy() {
   if (sharedBox) { sharedBox.innerHTML = ''; sharedBox.style.display = 'none'; }
 
   if (!q) {
-    // KP has no questions at current level — auto-promote
-    const next = getNextLevel(kp);
-    if (next) { kp.currentLevel = next; saveData(data); renderStudy(); return; }
-    kp.currentLevel = 'mastered'; saveData(data); renderStudy(); return;
+    // 当前等级没有可作答题目：能晋级就晋级，等级不存在就跳到实际存在的第一级，
+    // 只有确实是最后一级或整组都没有可作答题目时才标记掌握。
+    const order = getLevelOrder(kp);
+    if (order.length) {
+      const next = order.includes(kp.currentLevel) ? getNextLevel(kp) : order[0];
+      if (next) { kp.currentLevel = next; saveData(data); renderStudy(); return; }
+    }
+    kp.currentLevel = 'mastered';
+    kp.masteredAt = kp.masteredAt || Date.now();
+    saveData(data); renderStudy(); return;
   }
 
   // Render question
@@ -160,7 +166,8 @@ function renderStudy() {
   }
   const req = getReq(kp); const qStreak = q.streak || 0; const levelQs = answerableQs(kp.questions[kp.currentLevel]); const eligibleLvlQs = kp.currentLevel === 'short_answer' ? levelQs.filter(q => !q.understandOnly) : levelQs; const levelQCount = eligibleLvlQs.length; const doneCount = eligibleLvlQs.filter(q => (q.streak || 0) >= req).length; document.getElementById('qLevel').textContent = `本题连对 ${qStreak}/${req} · 本题型进度 ${doneCount}/${levelQCount}`;
   renderKPTypeProgress(kp);
-  document.getElementById('qTags').innerHTML = kp.tags.map(t => `<span class="question-tag">${escapeHtml(t)}</span>`).join('');
+  const tags = Array.isArray(kp.tags) ? kp.tags : [];
+  document.getElementById('qTags').innerHTML = tags.map(t => `<span class="question-tag">${escapeHtml(t)}</span>`).join('');
 
   // Update button states
   updateKPButtons();
@@ -194,7 +201,7 @@ function renderStudy() {
     const fb = document.getElementById('feedback');
     fb.className = 'feedback show';
     fb.style.background = '#e0f2fe'; fb.style.color = '#0369a1'; fb.style.border = '1px solid #bae6fd';
-    fb.innerHTML = `🔄 定期复习提醒：该知识点已超过复习间隔，来做一道简答题巩固吧`;
+    fb.innerHTML = `🔄 定期复习提醒：该知识点已超过复习间隔，来做一道${escapeHtml(levelLabel(kp.currentLevel))}巩固吧`;
   }
 
   if (q.type === 'choice' && isSharedGroup(q)) {
@@ -205,14 +212,15 @@ function renderStudy() {
     optList.style.display = '';
     const multi = isMultiQuestion(q);
     // Strip letter prefixes and shuffle to avoid position-based false memory
-    const stripped = q.options.map(opt => opt.replace(/^[A-Za-z][\.\、\)]\s*/, '').trim());
+    const stripped = (q.options || []).map(opt => String(opt == null ? '' : opt).replace(/^[A-Za-z][\.\、\)]\s*/, '').trim());
     // 主策略：内容匹配。AI 的 answer 字段可直接填选项文本（如"科林斯柱式"），
     // 程序通过文本比对定位正确选项，彻底消除字母协调出错的问题。
-    const answerContent = q.answer.replace(/^[A-Za-z][\.．\、\)）]\s*/, '').trim();
+    const qAnswerText = String(q.answer == null ? '' : q.answer);
+    const answerContent = qAnswerText.replace(/^[A-Za-z][\.．\、\)）]\s*/, '').trim();
     let correctIdx = stripped.findIndex(content => content === answerContent);
     // 兜底：字母匹配（兼容旧数据，answer 仅为单个字母如 "C"）
     if (correctIdx === -1) {
-      const correctLetter = q.answer.trim().charAt(0).toUpperCase();
+      const correctLetter = qAnswerText.trim().charAt(0).toUpperCase();
       correctIdx = q.options.findIndex(opt => opt.trim().charAt(0).toUpperCase() === correctLetter);
     }
     const correctContent = correctIdx >= 0 ? stripped[correctIdx] : null;
@@ -309,8 +317,9 @@ function renderQuestionImages() {
   const parts = [];
   imgs.forEach(im => {
     const rec = imageBank[im.id];
-    if (rec && rec.dataUrl) {
-      parts.push('<img src="' + rec.dataUrl + '" alt="图' + (im.marker || '') + '" title="图' + (im.marker || '') + '">');
+    const src = rec && safeImageDataUrl(rec.dataUrl);
+    if (src) {
+      parts.push('<img src="' + escapeHtml(src) + '" alt="图' + escapeHtml(im.marker || '') + '" title="图' + escapeHtml(im.marker || '') + '">');
     }
   });
   box.innerHTML = parts.join('');
@@ -318,7 +327,8 @@ function renderQuestionImages() {
 }
 
 function submitChoice(letter, q) {
-  const correctAnswer = (q._shuffledAnswer || q.answer.trim().charAt(0)).toUpperCase();
+  const qAnswerText = String(q.answer == null ? '' : q.answer);
+  const correctAnswer = (q._shuffledAnswer || qAnswerText.trim().charAt(0)).toUpperCase();
   const isCorrect = letter.toUpperCase() === correctAnswer;
   // 保存判错前的权重及用户选的字母，以便反馈纠正时回滚+修正答案键
   if (!isCorrect) { q._preWrongWeight = (data.currentKP || {}).weight; q._userChoice = letter; }
@@ -332,7 +342,7 @@ function submitChoice(letter, q) {
     if (btnLetter === letter.toUpperCase() && !isCorrect) btn.classList.add('wrong');
   });
 
-  showFeedback(isCorrect, translateChoiceExplanation(q.explanation, q._letterMap), q._correctContent || q.answer);
+  showFeedback(isCorrect, translateChoiceExplanation(q.explanation, q._letterMap), q._correctContent || qAnswerText);
   processAnswer(isCorrect);
   document.getElementById('postActions').style.display = '';
   document.getElementById('nextBtn').focus();
@@ -637,7 +647,7 @@ function selfAssess(isCorrect, isForgot) {
 function createProject(name) {
   const p = {
     id: uid(), name: name,
-    kps: [], stats: { today: todayStr, count: 0, correct: 0, attempts: 0 },
+    kps: [], stats: { today: todayKey(), count: 0, correct: 0, attempts: 0 },
     coolingPool: [], lastKilled: null, _celebrated: false, activeBatch: 1, reviewMode: false, reviewIntervalDays: DEFAULT_REVIEW_DAYS
   };
   data.projects.push(p);
@@ -664,6 +674,19 @@ function deleteProject(id) {
   const p = data.projects.find(p => p.id === id);
   if (!p) return;
   if (!confirm(`确定删除项目"${p.name}"及其所有题目？此操作不可恢复！`)) return;
+  // 回收这个项目独占的图片
+  const removedImgs = projectImageIds(p);
+  const stillUsed = new Set();
+  data.projects.forEach(other => {
+    if (other.id === id) return;
+    projectImageIds(other).forEach(imgId => stillUsed.add(imgId));
+  });
+  let cleaned = 0;
+  removedImgs.forEach(imgId => {
+    if (stillUsed.has(imgId)) return;
+    if (imageBank[imgId]) { delete imageBank[imgId]; cleaned++; }
+  });
+  if (cleaned) saveImageBank();
   data.projects = data.projects.filter(p => p.id !== id);
   if (data.activeProjectId === id) {
     data.activeProjectId = data.projects[0].id;
@@ -701,13 +724,13 @@ function renderProjectList() {
     const mastered = p.kps.filter(k => !k.hidden && k.currentLevel === 'mastered').length;
     const total = p.kps.filter(k => !k.hidden).length;
     div.innerHTML = `
-      <div class="kp-info" style="cursor:pointer;" onclick="switchProject('${p.id}')">
+      <div class="kp-info" style="cursor:pointer;" onclick="switchProject(${jsStr(p.id)})">
         <div class="kp-content">${escapeHtml(p.name)} ${isActive ? '(当前)' : ''}</div>
         <div class="kp-meta">${total} 知识点 · ${mastered} 已掌握 · ${p.kps.filter(k => k.hidden).length} 已斩杀</div>
       </div>
       <div style="display:flex;gap:6px;flex-shrink:0;">
-        <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();renameProjectPrompt('${p.id}','${escapeHtml(p.name)}')">重命名</button>
-        ${!isActive ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation();deleteProject('${p.id}')">删除</button>` : ''}
+        <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();renameProjectPrompt(${jsStr(p.id)},${jsStr(p.name)})">重命名</button>
+        ${!isActive ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation();deleteProject(${jsStr(p.id)})">删除</button>` : ''}
       </div>
     `;
     container.appendChild(div);
@@ -944,12 +967,12 @@ function renderUnderstandList() {
     const totalQ = ['choice','fill_blank','short_answer'].reduce((s, t) => s + (kp.questions[t] || []).length, 0);
     return `
     <div class="kp-item">
-      <div class="kp-info" style="cursor:pointer;" onclick="showKPOriginal('${kp.id}')">
-        <div class="kp-content">${escapeHtml(kp.content || kp.tags.join(' · ') || '(未命名)')}</div>
+      <div class="kp-info" style="cursor:pointer;" onclick="showKPOriginal(${jsStr(kp.id)})">
+        <div class="kp-content">${escapeHtml(kp.content || (Array.isArray(kp.tags) ? kp.tags.join(' · ') : '') || '(未命名)')}</div>
         <div class="kp-meta">${levelLabel(kp.currentLevel)} · <span class="${weightLabel(kp).cls}">${weightLabel(kp).emoji} ${weightLabel(kp).text}</span> · 仅了解 ${uoCount}/${totalQ} 题</div>
       </div>
       <div style="flex-shrink:0;">
-        <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();restoreFromUnderstand('${kp.id}')">全部恢复</button>
+        <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();restoreFromUnderstand(${jsStr(kp.id)})">全部恢复</button>
       </div>
     </div>`;
   }).join('');
@@ -1060,23 +1083,23 @@ function buildBatchSummary(batchNum) {
     const statusIcon = kp.hidden ? '💀' : isMastered ? '✅' : kp.currentLevel === 'short_answer' ? '📄' : kp.currentLevel === 'fill_blank' ? '✏️' : '📝';
     const statusLabel = kp.hidden ? '已斩杀' : isMastered ? '已掌握' : `停留在「${levelLabel(kp.currentLevel)}」`;
     return `
-      <div class="batch-kp-card${isWeak ? ' batch-kp-weak' : ''}" id="batchKp-${kp.id}">
+      <div class="batch-kp-card${isWeak ? ' batch-kp-weak' : ''}" id="batchKp-${escapeHtml(kp.id)}">
         <div class="batch-kp-header">
           <span class="batch-kp-idx">#${i + 1}</span>
           <span class="batch-kp-status">${statusIcon} ${statusLabel}</span>
           <span class="batch-kp-weight"><span class="${weightLabel(kp).cls}">${weightLabel(kp).emoji} ${weightLabel(kp).text}</span></span>
         </div>
-        <div class="batch-kp-content">${escapeHtml(kp.content || kp.tags.join(' · ') || '(未命名)')}</div>
+        <div class="batch-kp-content">${escapeHtml(kp.content || (Array.isArray(kp.tags) ? kp.tags.join(' · ') : '') || '(未命名)')}</div>
         <div class="batch-kp-meta">
-          <span>标签：${escapeHtml((kp.tags || []).join(' · ') || '无')}</span>
+          <span>标签：${escapeHtml((Array.isArray(kp.tags) ? kp.tags : []).join(' · ') || '无')}</span>
           <span>题目：选择${cQ} 填空${fQ} 简答${sQ}（共${totalKpQ}题）</span>
           ${uoCount > 0 ? `<span class="batch-kp-badge">仅了解 ${uoCount} 题</span>` : ''}
           ${kp.inWrongBook ? '<span class="batch-kp-badge" style="background:#fef3c7;color:#92400e;">★ 错题本</span>' : ''}
           ${isWeak ? '<span class="batch-kp-badge" style="background:#fee2e2;color:#991b1b;">⚠ 薄弱</span>' : ''}
         </div>
         <div class="batch-kp-actions">
-          <button class="btn btn-sm add-next-batch-btn" onclick="addToNextBatch('${kp.id}')"${kp.hidden ? ' disabled' : ''}>📥 加入下一批继续刷</button>
-          <button class="btn btn-sm btn-outline" onclick="viewKPQuestions('${kp.id}')">🔍 查看本题</button>
+          <button class="btn btn-sm add-next-batch-btn" onclick="addToNextBatch(${jsStr(kp.id)})"${kp.hidden ? ' disabled' : ''}>📥 加入下一批继续刷</button>
+          <button class="btn btn-sm btn-outline" onclick="viewKPQuestions(${jsStr(kp.id)})">🔍 查看本题</button>
         </div>
       </div>`;
   }).join('');
@@ -1174,9 +1197,9 @@ function viewKPQuestions(kpId) {
         answerHtml = `
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px;">
             <span class="ex-badge pending">待补答案</span>
-            <input type="text" id="qvAns-${q.id}" placeholder="${isShared ? '整组写法，如 (1)A (2)B (3)C' : t.key === 'choice' ? '填选项原文，或 A/B/C…（多选填 ABC）' : '填答案'}"
+            <input type="text" id="qvAns-${escapeHtml(q.id)}" placeholder="${isShared ? '整组写法，如 (1)A (2)B (3)C' : t.key === 'choice' ? '填选项原文，或 A/B/C…（多选填 ABC）' : '填答案'}"
                    style="flex:1;min-width:160px;padding:6px 10px;border:2px solid var(--border);border-radius:var(--radius-sm);font-size:.85rem;">
-            <button class="btn btn-sm btn-primary" onclick="saveMissingAnswer('${kp.id}','${t.key}','${q.id}')">保存</button>
+            <button class="btn btn-sm btn-primary" onclick="saveMissingAnswer(${jsStr(kp.id)},${jsStr(t.key)},${jsStr(q.id)})">保存</button>
           </div>`;
       } else if (t.key === 'choice' && isClozeGroup(q)) {
         // 题组式完型填空：每个空各有一组选项，答案按自己的字母回显
@@ -1237,15 +1260,15 @@ function viewKPQuestions(kpId) {
   overlay.id = 'qvOverlay';
   const drillMeta = kp.drill
     ? (() => { const s = drillGroupStats(kp); return `练习组 · ${s.total} 题 · ${s.rounds ? `已刷 ${s.rounds} 轮` : '还没刷过'}${s.wrong ? ` · 错题 ${s.wrong}` : ''}`; })()
-    : `${escapeHtml(kp.tags?.join(' · ') || '')} · ${levelLabel(kp.currentLevel)}${kp.currentLevel === 'mastered' ? ` · 复习 ${kp.reviewInterval || proj().reviewIntervalDays || DEFAULT_REVIEW_DAYS} 天` : ''} · <span class="${weightLabel(kp).cls}">${weightLabel(kp).emoji} ${weightLabel(kp).text}</span>`;
+    : `${escapeHtml((Array.isArray(kp.tags) ? kp.tags : []).join(' · '))} · ${levelLabel(kp.currentLevel)}${kp.currentLevel === 'mastered' ? ` · 复习 ${kp.reviewInterval || proj().reviewIntervalDays || DEFAULT_REVIEW_DAYS} 天` : ''} · <span class="${weightLabel(kp).cls}">${weightLabel(kp).emoji} ${weightLabel(kp).text}</span>`;
   overlay.innerHTML = `
     <div class="qv-card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
         <h3 style="margin:0;">🔍 ${escapeHtml((kp.content||'').slice(0, 50))}${(kp.content||'').length > 50 ? '...' : ''}</h3>
         <div style="display:flex;gap:8px;">
           ${kp.drill
-            ? `<button class="btn btn-sm btn-primary" onclick="document.getElementById('qvOverlay').remove();startDrill('${kp.id}','seq')">▶ 练这组</button>`
-            : `<button class="btn btn-sm" id="qvRegenBtn" onclick="regenerateKP('${kp.id}')">🔄 重新出题</button>`}
+            ? `<button class="btn btn-sm btn-primary" onclick="document.getElementById('qvOverlay').remove();startDrill(${jsStr(kp.id)},'seq')">▶ 练这组</button>`
+            : `<button class="btn btn-sm" id="qvRegenBtn" onclick="regenerateKP(${jsStr(kp.id)})">🔄 重新出题</button>`}
           <button class="btn btn-sm" onclick="document.getElementById('qvOverlay').remove()">✕ 关闭</button>
         </div>
       </div>
@@ -1588,8 +1611,8 @@ function printWrongbook() {
   let lines = [];
   wrongKPs.forEach((kp, i) => {
     lines.push('========================================');
-    lines.push('【知识点 ' + (i + 1) + '】' + (kp.content || kp.tags.join(' · ')));
-    if (kp.tags && kp.tags.length) lines.push('标签：' + kp.tags.join(', '));
+    lines.push('【知识点 ' + (i + 1) + '】' + (kp.content || (Array.isArray(kp.tags) ? kp.tags.join(' · ') : '')));
+    if (Array.isArray(kp.tags) && kp.tags.length) lines.push('标签：' + kp.tags.join(', '));
     lines.push('');
     ['choice', 'fill_blank', 'short_answer'].forEach(lvl => {
       const qs = kp.questions[lvl] || [];
@@ -1628,4 +1651,3 @@ function killCurrent() {
   renderBank();
   renderStudy();
 }
-

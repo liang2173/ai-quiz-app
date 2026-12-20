@@ -91,15 +91,15 @@ function paperShuffleArr(list, rand) {
 function paperPick(pool, cfg, rnd) {
   const c = cfg || {};
   const rand = rnd || Math.random;
-  const seen = Object.create(null);
+  const seen = new Set();
   const out = [];
   const take = x => {
-    if (!x || !x.q || seen[x.q.id]) return false;
-    seen[x.q.id] = 1;
+    if (!x || !x.q || seen.has(x.q)) return false;
+    seen.add(x.q);
     out.push(x);
     return true;
   };
-  const restOf = pred => pool.filter(x => !seen[x.q.id] && (!pred || pred(x)));
+  const restOf = pred => pool.filter(x => !seen.has(x.q) && (!pred || pred(x)));
   const quotaTotal = paperQuotaTotal(c);
 
   if (quotaTotal > 0) {
@@ -244,10 +244,16 @@ function paperFindQuestion(qid) {
 
 let paperPanelSel = null;   // 勾选中的知识点 id 集合；null = 还没打开过
 let paperPanelSeen = new Set();   // 上次打开面板时见过的组，用来把新导入的组自动勾上
+let paperPanelProjectId = null;   // 面板选择属于哪个项目，切换项目后重新开始
 
 function openPaperPanel() {
   const scopes = paperScopes();
   if (!scopes.length) { toast('题库里还没有能判分的题', 'error'); return; }
+  if (paperPanelProjectId !== data.activeProjectId) {
+    paperPanelProjectId = data.activeProjectId;
+    paperPanelSel = new Set();
+    paperPanelSeen = new Set();
+  }
   if (!paperPanelSel) paperPanelSel = new Set();
   scopes.forEach(s => { if (!paperPanelSeen.has(s.kp.id)) paperPanelSel.add(s.kp.id); });
   paperPanelSeen = new Set(scopes.map(s => s.kp.id));
@@ -400,7 +406,7 @@ function renderPaperPanel() {
     const badges = [`${s.total} 题`, s.wrong ? `<span style="color:var(--danger);">错 ${s.wrong}</span>` : '', s.untried ? `没做 ${s.untried}` : '']
       .filter(Boolean).join(' · ');
     return `<label class="paper-scope-row">
-      <input type="checkbox" data-kp="${s.kp.id}" ${sel.has(s.kp.id) ? 'checked' : ''} onclick="paperSelClick('${s.kp.id}', this.checked)">
+      <input type="checkbox" data-kp="${escapeHtml(s.kp.id)}" ${sel.has(s.kp.id) ? 'checked' : ''} onclick="paperSelClick(${jsStr(s.kp.id)}, this.checked)">
       <span class="paper-scope-name">${s.drill ? '🎯' : '📘'} ${escapeHtml(s.kp.content || '未命名')}</span>
       <span class="paper-scope-meta">${badges}</span>
     </label>`;
@@ -547,6 +553,7 @@ function paperGenerate() {
 
 function startPaper(items, cfg) {
   if (!items || !items.length) { toast('没有抽到题', 'error'); return; }
+  if (typeof examIsActive === 'function' && examIsActive() && !confirm('当前有一场考试还没交卷，开始新卷会放弃它。是否继续？')) return;
   if (drillState && drillHasProgress(drillState)) drillSaveProgress();
   drillState = null;
   if (examState && examState.timer) clearInterval(examState.timer);
@@ -814,9 +821,9 @@ function renderPaperHist() {
         <span class="paper-hist-meta">${when} · ${n} 题 · ${fmtScore(r.score)} / ${fmtScore(r.full)} 分 · 用时 ${examFmtTime(r.seconds || 0)}${bad ? ' · 错 ' + bad : ''}</span>
       </div>
       <div class="btn-row">
-        <button class="btn btn-sm" onclick="paperRetry('${r.id}',false)" title="按这份卷子的题再考一遍">🔁 重做整卷</button>
-        ${bad ? `<button class="btn btn-sm btn-ghost" onclick="paperRetry('${r.id}',true)" title="只考这份卷子里做错或没全对的题">🎯 只重做错的</button>` : ''}
-        <button class="btn btn-sm btn-ghost" onclick="paperDelete('${r.id}')" title="删掉这条记录">🗑</button>
+        <button class="btn btn-sm" onclick="paperRetry(${jsStr(r.id)},false)" title="按这份卷子的题再考一遍">🔁 重做整卷</button>
+        ${bad ? `<button class="btn btn-sm btn-ghost" onclick="paperRetry(${jsStr(r.id)},true)" title="只考这份卷子里做错或没全对的题">🎯 只重做错的</button>` : ''}
+        <button class="btn btn-sm btn-ghost" onclick="paperDelete(${jsStr(r.id)})" title="删掉这条记录">🗑</button>
       </div>
     </div>`;
   }).join('');
@@ -870,7 +877,8 @@ function paperPrintHtml(items, o) {
     const out = [];
     imgs.forEach(im => {
       const rec = bank[im.id];
-      if (rec && rec.dataUrl) out.push('<img src="' + esc(rec.dataUrl) + '" alt="图' + esc(im.marker || '') + '">');
+      const src = rec && safeImageDataUrl(rec.dataUrl);
+      if (src) out.push('<img src="' + esc(src) + '" alt="图' + esc(im.marker || '') + '">');
     });
     return out.length ? '<div class="pq-imgs">' + out.join('') + '</div>' : '';
   };

@@ -261,7 +261,7 @@ function loadSampleProject() {
   if (emptyDefault) {
     p = emptyDefault;
     p.name = SAMPLE_NAME;
-    p.stats = { today: todayStr, count: 0, correct: 0, attempts: 0 };
+    p.stats = { today: todayKey(), count: 0, correct: 0, attempts: 0 };
     p.coolingPool = [];
     p.lastKilled = null;
     p._celebrated = false;
@@ -271,7 +271,7 @@ function loadSampleProject() {
   } else {
     p = {
       id: uid(), name: SAMPLE_NAME, kps: [],
-      stats: { today: todayStr, count: 0, correct: 0, attempts: 0 },
+      stats: { today: todayKey(), count: 0, correct: 0, attempts: 0 },
       coolingPool: [], lastKilled: null, _celebrated: false,
       activeBatch: 1, reviewMode: false, reviewIntervalDays: DEFAULT_REVIEW_DAYS
     };

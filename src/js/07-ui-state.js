@@ -35,9 +35,9 @@ function updateTopBar() {
     la.style.display = '';
     la.textContent = `总进度 ${totalMastered}/${totalActive}${p.lastActiveAt ? ' · 上次 ' + (new Date(p.lastActiveAt).getMonth()+1) + '月' + new Date(p.lastActiveAt).getDate() + '日' : ''}`;
   }
-  document.getElementById('todayCount').textContent = proj().stats.count;
+  const stats = proj().stats || {};
+  document.getElementById('todayCount').textContent = stats.today === todayKey() ? (stats.count || 0) : 0;
   const acc = proj().stats.attempts > 0 ? Math.round((proj().stats.correct / proj().stats.attempts) * 100) : 0;
   document.getElementById('accuracyVal').textContent = acc + '%';
   updateProjectSelect();
 }
-

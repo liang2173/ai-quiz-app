@@ -94,7 +94,7 @@ function switchTab(name) {
 function renderStats() {
   const p = proj();
   if (!p) return;
-  const today = p.stats.today === todayStr ? p.stats.count : 0;
+  const today = p.stats.today === todayKey() ? p.stats.count : 0;
   const total = p.stats.count || 0;
   const correct = p.stats.correct || 0;
   const attempts = p.stats.attempts || 0;
@@ -117,8 +117,8 @@ function renderStats() {
     document.getElementById('statsWeak').innerHTML = `
       <p style="font-size:.8rem;color:var(--text-muted);margin-bottom:8px;">🔍 当前最薄弱知识点（按熟练度排序，点击可查看详情）</p>
       ${weak.map((k, i) => `
-        <div class="weak-row" style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);font-size:.85rem;cursor:pointer;" onclick="viewKPQuestions('${k.id}')" title="点击查看知识点原文及所有题目">
-          <span class="weak-name">${i+1}. ${escapeHtml((k.content || k.tags.join('·')).slice(0, 50))}${(k.content||'').length > 50 ? '...' : ''}</span>
+        <div class="weak-row" style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);font-size:.85rem;cursor:pointer;" onclick="viewKPQuestions(${jsStr(k.id)})" title="点击查看知识点原文及所有题目">
+          <span class="weak-name">${i+1}. ${escapeHtml((k.content || (Array.isArray(k.tags) ? k.tags.join('·') : '')).slice(0, 50))}${(k.content||'').length > 50 ? '...' : ''}</span>
           <span class="weak-tags" style="display:flex;gap:12px;color:var(--text-muted);font-size:.75rem;flex-shrink:0;">
             <span>${levelLabel(k.currentLevel)}</span>
             <span>第${k.batch || 1}批</span>

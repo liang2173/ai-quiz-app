@@ -80,13 +80,13 @@ function renderDrillList() {
           <div class="drill-meta">${badges}</div>
         </div>
         <div class="drill-btns">
-          <button class="btn btn-sm btn-primary" onclick="startDrill('${kp.id}','seq')" title="${startTitle}">${startLabel}</button>
-          <button class="btn btn-sm" onclick="startExam('${kp.id}')" title="整份原题重做：计时、交卷、算总分">📝 模拟考试</button>
-          ${s.wrong ? `<button class="btn btn-sm btn-ghost" onclick="startDrill('${kp.id}','wrong')" title="只刷这一组里做错过的题">🔁 只练错题</button>` : ''}
-          ${(s.wrong + s.partial) ? `<button class="btn btn-sm btn-ghost" onclick="startDrill('${kp.id}','weak')" title="只刷做错或没全对的题，全对的跳过">🎯 只练没全对的</button>` : ''}
-          <button class="btn btn-sm btn-ghost" onclick="startDrill('${kp.id}','random')" title="打乱题目顺序再刷，防止靠位置记住答案">🔀 乱序</button>
-          <button class="btn btn-sm btn-ghost" onclick="viewKPQuestions('${kp.id}')" title="查看这一组所有题目和参考答案">查看题目</button>
-          <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="deleteKP('${kp.id}')" title="把这一组连同题目、进度一起删掉，不可恢复">🗑</button>
+          <button class="btn btn-sm btn-primary" onclick="startDrill(${jsStr(kp.id)},'seq')" title="${startTitle}">${startLabel}</button>
+          <button class="btn btn-sm" onclick="startExam(${jsStr(kp.id)})" title="整份原题重做：计时、交卷、算总分">📝 模拟考试</button>
+          ${s.wrong ? `<button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'wrong')" title="只刷这一组里做错过的题">🔁 只练错题</button>` : ''}
+          ${(s.wrong + s.partial) ? `<button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'weak')" title="只刷做错或没全对的题，全对的跳过">🎯 只练没全对的</button>` : ''}
+          <button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'random')" title="打乱题目顺序再刷，防止靠位置记住答案">🔀 乱序</button>
+          <button class="btn btn-sm btn-ghost" onclick="viewKPQuestions(${jsStr(kp.id)})" title="查看这一组所有题目和参考答案">查看题目</button>
+          <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="deleteKP(${jsStr(kp.id)})" title="把这一组连同题目、进度一起删掉，不可恢复">🗑</button>
         </div>
       </div>`;
   }).join('');
@@ -756,11 +756,11 @@ function drillFinishRound() {
     </p>
     <p style="color:var(--text-muted);font-size:.8rem;margin-bottom:12px;">本组进度：已作答 ${s.seen}/${answerableTotal}（完成首轮） · 已掌握 ${s.mastered}/${answerableTotal}（全对达标）。下一轮排序：错题 → 部分对 → 未作答 → 已掌握。</p>
     <div class="btn-row">
-      <button class="btn btn-primary" onclick="startDrill('${kp.id}','seq')">🔁 再刷一遍</button>
-      ${wrongNow ? `<button class="btn" onclick="startDrill('${kp.id}','wrong')">只练本轮错题（${wrongNow}）</button>` : ''}
-      ${(wrongNow + partialNow) ? `<button class="btn" onclick="startDrill('${kp.id}','weak')">只练没全对的（${wrongNow + partialNow}）</button>` : ''}
-      <button class="btn btn-ghost" onclick="startDrill('${kp.id}','random')" title="打乱题目顺序再刷一遍">🔀 乱序再刷</button>
-      ${nextKp ? `<button class="btn btn-ghost" onclick="startDrill('${nextKp.id}','seq')">下一组 →</button>` : ''}
+      <button class="btn btn-primary" onclick="startDrill(${jsStr(kp.id)},'seq')">🔁 再刷一遍</button>
+      ${wrongNow ? `<button class="btn" onclick="startDrill(${jsStr(kp.id)},'wrong')">只练本轮错题（${wrongNow}）</button>` : ''}
+      ${(wrongNow + partialNow) ? `<button class="btn" onclick="startDrill(${jsStr(kp.id)},'weak')">只练没全对的（${wrongNow + partialNow}）</button>` : ''}
+      <button class="btn btn-ghost" onclick="startDrill(${jsStr(kp.id)},'random')" title="打乱题目顺序再刷一遍">🔀 乱序再刷</button>
+      ${nextKp ? `<button class="btn btn-ghost" onclick="startDrill(${jsStr(nextKp.id)},'seq')">下一组 →</button>` : ''}
       <button class="btn btn-ghost" onclick="exitDrill()">返回列表</button>
     </div>`;
   renderBank();

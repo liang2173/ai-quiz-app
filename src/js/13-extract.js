@@ -1048,9 +1048,9 @@ function stopExtract() {
 
 function _extractStatusHtml(extra) {
   const run = _extractRun;
-  if (!run) return extra || '';
+  if (!run) return escapeHtml(extra || '');
   const sec = Math.round((Date.now() - run.t0) / 1000);
-  return `已用 ${sec} 秒 · ${extra || ''}`;
+  return `已用 ${sec} 秒 · ${escapeHtml(extra || '')}`;
 }
 
 // 跑一段：带超时，失败（不是被停止）就再试一次

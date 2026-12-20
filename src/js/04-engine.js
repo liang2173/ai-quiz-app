@@ -43,6 +43,22 @@ function getNextLevel(kp) {
   return order[idx + 1];
 }
 
+// 当前等级已经没有可作答题目时，回到该知识点实际存在的第一级
+function normalizeCurrentLevel(kp) {
+  if (!kp || kp.currentLevel === 'mastered') return false;
+  const order = getLevelOrder(kp);
+  if (!order.length || order.includes(kp.currentLevel)) return false;
+  kp.currentLevel = order[0];
+  return true;
+}
+
+// 某等级在“实际有题的等级序列”里的上一级；没有上一级返回 null
+function previousLevelOf(kp, level) {
+  const order = getLevelOrder(kp);
+  const idx = order.indexOf(level);
+  return idx > 0 ? order[idx - 1] : null;
+}
+
 function selectNextQuestion() {
   const p = proj();
   const activeBatch = p.activeBatch || 1;
@@ -68,9 +84,10 @@ function selectNextQuestion() {
       const interval = kp.reviewInterval || baseReviewDays;
       if (kp.currentLevel === 'mastered' && kp.masteredAt && !kp.hidden
         && (now - kp.masteredAt) > interval * 86400000) {
-        // Only demote if it has short_answer questions; otherwise keep mastered
-        if (kp.questions.short_answer && kp.questions.short_answer.length > 0) {
-          kp.currentLevel = 'short_answer';
+        // 到期复习降到该知识点实际存在的最高题型；没有可作答题目的保持已掌握
+        const reviewOrder = getLevelOrder(kp);
+        if (reviewOrder.length) {
+          kp.currentLevel = reviewOrder[reviewOrder.length - 1];
           kp.masteredAt = null;
           kp._reviewMode = true;  // marker for UI
           kp._reviewDue = true;   // 标记这是一次到期复习，通过后延长间隔
@@ -101,6 +118,9 @@ function selectNextQuestion() {
 
   if (allAvailable.length === 0) return null;
   const available = allAvailable;
+  let levelFixed = false;
+  available.forEach(kp => { if (normalizeCurrentLevel(kp)) levelFixed = true; });
+  if (levelFixed) saveData(data);
 
   // Step 1: collect all unanswered candidates (prefer not in cooling pool)
   let candidates = [];
@@ -187,6 +207,7 @@ function processAnswer(isCorrect, isForgot, tier) {
   const kp = data.currentKP;
   const q = data.currentQuestion;
   if (!kp || !q) return;
+  ensureToday(proj());
 
   const t = tier || (isCorrect ? 'full' : 'wrong');
   proj().stats.count++;
@@ -247,10 +268,11 @@ function processAnswer(isCorrect, isForgot, tier) {
     // 之前答对过又答错，说明记忆消退，额外加少量惩罚
     if (kp._wasCorrectBefore) penalty += 20;
     kp.weight = Math.min(500, (kp.weight || 100) + penalty);
-    // 简答题答错：降级回选择题，之后低级别只需连对1次
+    // 简答题答错：降级回上一级有题的阶段；如果前面没有阶段，就留在当前级
     if (kp.currentLevel === 'short_answer') {
       kp._peakLevel = 'short_answer';
-      kp.currentLevel = 'choice';
+      const demoteTo = previousLevelOf(kp, 'short_answer');
+      if (demoteTo) kp.currentLevel = demoteTo;
       // 到期复习没通过：间隔减半、难度系数下调，再从选择题巩固
       if (kp._reviewDue) {
         const baseDays = Math.max(1, proj().reviewIntervalDays || DEFAULT_REVIEW_DAYS);
@@ -263,7 +285,9 @@ function processAnswer(isCorrect, isForgot, tier) {
       ['choice','fill_blank','short_answer'].forEach(lvl => {
         (kp.questions[lvl] || []).forEach(qq => { qq.streak = 0; });
       });
-      toast('📄 简答题答错，回到选择题重新巩固。已掌握的题目只需答对 1 次即可通过。', 'warning');
+      toast(demoteTo
+        ? `📄 简答题答错，回到${levelLabel(demoteTo)}重新巩固。已掌握的题目只需答对 1 次即可通过。`
+        : '📄 简答题答错，再巩固一遍这道题。', 'warning');
     }
   }
   kp._wasCorrectBefore = kp._wasCorrectBefore || (t === 'full');
@@ -385,4 +409,3 @@ const PROF_CSS = `
 `;
 // Inject proficiency CSS
 (function() { const s = document.createElement('style'); s.textContent = PROF_CSS; document.head.appendChild(s); })();
-

@@ -966,7 +966,18 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
 // 1. UTILITY
 // ──────────────────────────────────────
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
-function escapeHtml(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+// 放进 onclick/onchange 里当字符串参数用：先按 JS 字符串规则转义，再按 HTML 属性转义
+function jsStr(v) {
+  return escapeHtml(JSON.stringify(String(v == null ? '' : v)));
+}
+// 图片只接受常见位图的 base64 data URL，避免 SVG / 伪造属性混进 <img>
+function safeImageDataUrl(v) {
+  const s = String(v == null ? '' : v).trim();
+  return /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,[A-Za-z0-9+/=\s]+$/i.test(s) ? s : '';
+}
 function shuffle(arr) { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; }
 
 // 自动备份的文件名：一眼看出是哪个项目、什么时候存的（比 iso 时间戳好认）
@@ -987,6 +998,7 @@ function backupFileName(projectName, when) {
 // ──────────────────────────────────────
 const IMG_KEY = 'quiz_app_images';
 let imageBank = {};
+let imageBankStoredKeys = new Set();
 async function loadImageBank() {
   let local = {};
   try { local = JSON.parse(localStorage.getItem(IMG_KEY) || '{}') || {}; } catch { local = {}; }
@@ -995,6 +1007,7 @@ async function loadImageBank() {
     const fromDb = {};
     rows.forEach(r => { if (r.value && r.value.dataUrl) fromDb[r.key] = r.value; });
     imageBank = Object.assign({}, local, fromDb);
+    imageBankStoredKeys = new Set(Object.keys(imageBank));
     // 把还留在 localStorage 的旧图片迁进 IDB，然后清掉那份大 JSON
     const missing = Object.keys(local).filter(k => !fromDb[k]);
     for (const k of missing) {
@@ -1007,13 +1020,36 @@ async function loadImageBank() {
     }
   } catch (e) {
     imageBank = local;  // IDB 不可用就继续用 localStorage
+    imageBankStoredKeys = new Set(Object.keys(imageBank));
   }
 }
 function saveImageBank() {
-  Object.keys(imageBank).forEach(k => { idbPut('images', k, imageBank[k]).catch(() => {}); });
+  const keys = Object.keys(imageBank);
+  // 删除的图片要从 IDB 和 localStorage 都清掉，否则越攒越多
+  Array.from(imageBankStoredKeys).forEach(k => {
+    if (!Object.prototype.hasOwnProperty.call(imageBank, k)) idbDel('images', k).catch(() => {});
+  });
+  keys.forEach(k => { idbPut('images', k, imageBank[k]).catch(() => {}); });
   try { localStorage.setItem(IMG_KEY, JSON.stringify(imageBank)); }
   catch (e) { /* 图片总量超过 localStorage 配额就只靠 IndexedDB */ }
+  imageBankStoredKeys = new Set(keys);
   return true;
+}
+// 一个知识点（含组级图片）引用的图片 id
+function kpImageIds(kp) {
+  const ids = new Set();
+  ['choice', 'fill_blank', 'short_answer'].forEach(t => {
+    ((kp && kp.questions && kp.questions[t]) || []).forEach(q => {
+      (q.images || []).forEach(im => { if (im && im.id) ids.add(String(im.id)); });
+    });
+  });
+  ((kp && kp.images) || []).forEach(im => { if (im && im.id) ids.add(String(im.id)); });
+  return ids;
+}
+function projectImageIds(p) {
+  const ids = new Set();
+  ((p && p.kps) || []).forEach(kp => kpImageIds(kp).forEach(id => ids.add(id)));
+  return ids;
 }
 
 function imageMimeByName(name) {
@@ -1313,7 +1349,6 @@ async function imageBytesToDataUrl(bytes, mime) {
     return null;  // SVG 等浏览器解不了的格式直接跳过，不阻塞文字解析
   }
 }
-
 
 
 // ═══ src/js/02-docx.js ═══
@@ -1646,14 +1681,21 @@ function saveData(d) {
   // localStorage 只当快速启动缓存；写满后不再反复弹窗，交给 IndexedDB
   if (!_lsDisabled) {
     try {
-      localStorage.setItem(BACKUP_KEY, json);
+      // 备份保存的是“上一版成功写入的数据”，别把刚写的坏数据也当成备份
+      const prev = localStorage.getItem(STORE_KEY);
+      if (prev && prev !== json) localStorage.setItem(BACKUP_KEY, prev);
       localStorage.setItem(STORE_KEY, json);
     } catch(e) {
       _lsDisabled = true;
       toast('localStorage 已满，后续进度自动存到 IndexedDB（容量更大）', 'warning');
     }
   }
-  idbPut('kv', 'main', d).catch(() => {});
+  idbPut('kv', 'main', d).catch(e => {
+    if (_idbWarned) return;
+    _idbWarned = true;
+    console.error('IndexedDB 保存失败', e);
+    try { toast('IndexedDB 写入失败，当前进度可能没有保存，请尽快导出备份', 'error'); } catch (_) {}
+  });
 }
 
 // Active project helper — always returns a valid project, creating one if needed
@@ -1691,6 +1733,7 @@ const DB_NAME = 'quiz_app_db';
 const DB_VER = 1;
 let _dbPromise = null;
 let _lsDisabled = false;
+let _idbWarned = false;
 let _idbSaveTimer = null;
 
 function openAppDB() {
@@ -1776,8 +1819,15 @@ async function loadDataAsync() {
 
 let data = { projects: [], activeProjectId: null };
 let settings = loadSettings();
-const todayStr = new Date().toDateString();
-
+function todayKey() { return new Date().toDateString(); }
+function ensureToday(p) {
+  if (!p.stats) p.stats = { today: todayKey(), count: 0, correct: 0, attempts: 0 };
+  if (p.stats.today !== todayKey()) {
+    p.stats.today = todayKey();
+    p.stats.count = 0;
+  }
+  return p;
+}
 
 
 // ═══ src/js/04-engine.js ═══
@@ -1826,6 +1876,22 @@ function getNextLevel(kp) {
   return order[idx + 1];
 }
 
+// 当前等级已经没有可作答题目时，回到该知识点实际存在的第一级
+function normalizeCurrentLevel(kp) {
+  if (!kp || kp.currentLevel === 'mastered') return false;
+  const order = getLevelOrder(kp);
+  if (!order.length || order.includes(kp.currentLevel)) return false;
+  kp.currentLevel = order[0];
+  return true;
+}
+
+// 某等级在“实际有题的等级序列”里的上一级；没有上一级返回 null
+function previousLevelOf(kp, level) {
+  const order = getLevelOrder(kp);
+  const idx = order.indexOf(level);
+  return idx > 0 ? order[idx - 1] : null;
+}
+
 function selectNextQuestion() {
   const p = proj();
   const activeBatch = p.activeBatch || 1;
@@ -1851,9 +1917,10 @@ function selectNextQuestion() {
       const interval = kp.reviewInterval || baseReviewDays;
       if (kp.currentLevel === 'mastered' && kp.masteredAt && !kp.hidden
         && (now - kp.masteredAt) > interval * 86400000) {
-        // Only demote if it has short_answer questions; otherwise keep mastered
-        if (kp.questions.short_answer && kp.questions.short_answer.length > 0) {
-          kp.currentLevel = 'short_answer';
+        // 到期复习降到该知识点实际存在的最高题型；没有可作答题目的保持已掌握
+        const reviewOrder = getLevelOrder(kp);
+        if (reviewOrder.length) {
+          kp.currentLevel = reviewOrder[reviewOrder.length - 1];
           kp.masteredAt = null;
           kp._reviewMode = true;  // marker for UI
           kp._reviewDue = true;   // 标记这是一次到期复习，通过后延长间隔
@@ -1884,6 +1951,9 @@ function selectNextQuestion() {
 
   if (allAvailable.length === 0) return null;
   const available = allAvailable;
+  let levelFixed = false;
+  available.forEach(kp => { if (normalizeCurrentLevel(kp)) levelFixed = true; });
+  if (levelFixed) saveData(data);
 
   // Step 1: collect all unanswered candidates (prefer not in cooling pool)
   let candidates = [];
@@ -1970,6 +2040,7 @@ function processAnswer(isCorrect, isForgot, tier) {
   const kp = data.currentKP;
   const q = data.currentQuestion;
   if (!kp || !q) return;
+  ensureToday(proj());
 
   const t = tier || (isCorrect ? 'full' : 'wrong');
   proj().stats.count++;
@@ -2030,10 +2101,11 @@ function processAnswer(isCorrect, isForgot, tier) {
     // 之前答对过又答错，说明记忆消退，额外加少量惩罚
     if (kp._wasCorrectBefore) penalty += 20;
     kp.weight = Math.min(500, (kp.weight || 100) + penalty);
-    // 简答题答错：降级回选择题，之后低级别只需连对1次
+    // 简答题答错：降级回上一级有题的阶段；如果前面没有阶段，就留在当前级
     if (kp.currentLevel === 'short_answer') {
       kp._peakLevel = 'short_answer';
-      kp.currentLevel = 'choice';
+      const demoteTo = previousLevelOf(kp, 'short_answer');
+      if (demoteTo) kp.currentLevel = demoteTo;
       // 到期复习没通过：间隔减半、难度系数下调，再从选择题巩固
       if (kp._reviewDue) {
         const baseDays = Math.max(1, proj().reviewIntervalDays || DEFAULT_REVIEW_DAYS);
@@ -2046,7 +2118,9 @@ function processAnswer(isCorrect, isForgot, tier) {
       ['choice','fill_blank','short_answer'].forEach(lvl => {
         (kp.questions[lvl] || []).forEach(qq => { qq.streak = 0; });
       });
-      toast('📄 简答题答错，回到选择题重新巩固。已掌握的题目只需答对 1 次即可通过。', 'warning');
+      toast(demoteTo
+        ? `📄 简答题答错，回到${levelLabel(demoteTo)}重新巩固。已掌握的题目只需答对 1 次即可通过。`
+        : '📄 简答题答错，再巩固一遍这道题。', 'warning');
     }
   }
   kp._wasCorrectBefore = kp._wasCorrectBefore || (t === 'full');
@@ -2168,7 +2242,6 @@ const PROF_CSS = `
 `;
 // Inject proficiency CSS
 (function() { const s = document.createElement('style'); s.textContent = PROF_CSS; document.head.appendChild(s); })();
-
 
 
 // ═══ src/js/05-ai-generator.js ═══
@@ -3104,12 +3177,12 @@ function updateTopBar() {
     la.style.display = '';
     la.textContent = `总进度 ${totalMastered}/${totalActive}${p.lastActiveAt ? ' · 上次 ' + (new Date(p.lastActiveAt).getMonth()+1) + '月' + new Date(p.lastActiveAt).getDate() + '日' : ''}`;
   }
-  document.getElementById('todayCount').textContent = proj().stats.count;
+  const stats = proj().stats || {};
+  document.getElementById('todayCount').textContent = stats.today === todayKey() ? (stats.count || 0) : 0;
   const acc = proj().stats.attempts > 0 ? Math.round((proj().stats.correct / proj().stats.attempts) * 100) : 0;
   document.getElementById('accuracyVal').textContent = acc + '%';
   updateProjectSelect();
 }
-
 
 
 // ═══ src/js/08-study.js ═══
@@ -3251,10 +3324,16 @@ function renderStudy() {
   if (sharedBox) { sharedBox.innerHTML = ''; sharedBox.style.display = 'none'; }
 
   if (!q) {
-    // KP has no questions at current level — auto-promote
-    const next = getNextLevel(kp);
-    if (next) { kp.currentLevel = next; saveData(data); renderStudy(); return; }
-    kp.currentLevel = 'mastered'; saveData(data); renderStudy(); return;
+    // 当前等级没有可作答题目：能晋级就晋级，等级不存在就跳到实际存在的第一级，
+    // 只有确实是最后一级或整组都没有可作答题目时才标记掌握。
+    const order = getLevelOrder(kp);
+    if (order.length) {
+      const next = order.includes(kp.currentLevel) ? getNextLevel(kp) : order[0];
+      if (next) { kp.currentLevel = next; saveData(data); renderStudy(); return; }
+    }
+    kp.currentLevel = 'mastered';
+    kp.masteredAt = kp.masteredAt || Date.now();
+    saveData(data); renderStudy(); return;
   }
 
   // Render question
@@ -3275,7 +3354,8 @@ function renderStudy() {
   }
   const req = getReq(kp); const qStreak = q.streak || 0; const levelQs = answerableQs(kp.questions[kp.currentLevel]); const eligibleLvlQs = kp.currentLevel === 'short_answer' ? levelQs.filter(q => !q.understandOnly) : levelQs; const levelQCount = eligibleLvlQs.length; const doneCount = eligibleLvlQs.filter(q => (q.streak || 0) >= req).length; document.getElementById('qLevel').textContent = `本题连对 ${qStreak}/${req} · 本题型进度 ${doneCount}/${levelQCount}`;
   renderKPTypeProgress(kp);
-  document.getElementById('qTags').innerHTML = kp.tags.map(t => `<span class="question-tag">${escapeHtml(t)}</span>`).join('');
+  const tags = Array.isArray(kp.tags) ? kp.tags : [];
+  document.getElementById('qTags').innerHTML = tags.map(t => `<span class="question-tag">${escapeHtml(t)}</span>`).join('');
 
   // Update button states
   updateKPButtons();
@@ -3309,7 +3389,7 @@ function renderStudy() {
     const fb = document.getElementById('feedback');
     fb.className = 'feedback show';
     fb.style.background = '#e0f2fe'; fb.style.color = '#0369a1'; fb.style.border = '1px solid #bae6fd';
-    fb.innerHTML = `🔄 定期复习提醒：该知识点已超过复习间隔，来做一道简答题巩固吧`;
+    fb.innerHTML = `🔄 定期复习提醒：该知识点已超过复习间隔，来做一道${escapeHtml(levelLabel(kp.currentLevel))}巩固吧`;
   }
 
   if (q.type === 'choice' && isSharedGroup(q)) {
@@ -3320,14 +3400,15 @@ function renderStudy() {
     optList.style.display = '';
     const multi = isMultiQuestion(q);
     // Strip letter prefixes and shuffle to avoid position-based false memory
-    const stripped = q.options.map(opt => opt.replace(/^[A-Za-z][\.\、\)]\s*/, '').trim());
+    const stripped = (q.options || []).map(opt => String(opt == null ? '' : opt).replace(/^[A-Za-z][\.\、\)]\s*/, '').trim());
     // 主策略：内容匹配。AI 的 answer 字段可直接填选项文本（如"科林斯柱式"），
     // 程序通过文本比对定位正确选项，彻底消除字母协调出错的问题。
-    const answerContent = q.answer.replace(/^[A-Za-z][\.．\、\)）]\s*/, '').trim();
+    const qAnswerText = String(q.answer == null ? '' : q.answer);
+    const answerContent = qAnswerText.replace(/^[A-Za-z][\.．\、\)）]\s*/, '').trim();
     let correctIdx = stripped.findIndex(content => content === answerContent);
     // 兜底：字母匹配（兼容旧数据，answer 仅为单个字母如 "C"）
     if (correctIdx === -1) {
-      const correctLetter = q.answer.trim().charAt(0).toUpperCase();
+      const correctLetter = qAnswerText.trim().charAt(0).toUpperCase();
       correctIdx = q.options.findIndex(opt => opt.trim().charAt(0).toUpperCase() === correctLetter);
     }
     const correctContent = correctIdx >= 0 ? stripped[correctIdx] : null;
@@ -3424,8 +3505,9 @@ function renderQuestionImages() {
   const parts = [];
   imgs.forEach(im => {
     const rec = imageBank[im.id];
-    if (rec && rec.dataUrl) {
-      parts.push('<img src="' + rec.dataUrl + '" alt="图' + (im.marker || '') + '" title="图' + (im.marker || '') + '">');
+    const src = rec && safeImageDataUrl(rec.dataUrl);
+    if (src) {
+      parts.push('<img src="' + escapeHtml(src) + '" alt="图' + escapeHtml(im.marker || '') + '" title="图' + escapeHtml(im.marker || '') + '">');
     }
   });
   box.innerHTML = parts.join('');
@@ -3433,7 +3515,8 @@ function renderQuestionImages() {
 }
 
 function submitChoice(letter, q) {
-  const correctAnswer = (q._shuffledAnswer || q.answer.trim().charAt(0)).toUpperCase();
+  const qAnswerText = String(q.answer == null ? '' : q.answer);
+  const correctAnswer = (q._shuffledAnswer || qAnswerText.trim().charAt(0)).toUpperCase();
   const isCorrect = letter.toUpperCase() === correctAnswer;
   // 保存判错前的权重及用户选的字母，以便反馈纠正时回滚+修正答案键
   if (!isCorrect) { q._preWrongWeight = (data.currentKP || {}).weight; q._userChoice = letter; }
@@ -3447,7 +3530,7 @@ function submitChoice(letter, q) {
     if (btnLetter === letter.toUpperCase() && !isCorrect) btn.classList.add('wrong');
   });
 
-  showFeedback(isCorrect, translateChoiceExplanation(q.explanation, q._letterMap), q._correctContent || q.answer);
+  showFeedback(isCorrect, translateChoiceExplanation(q.explanation, q._letterMap), q._correctContent || qAnswerText);
   processAnswer(isCorrect);
   document.getElementById('postActions').style.display = '';
   document.getElementById('nextBtn').focus();
@@ -3752,7 +3835,7 @@ function selfAssess(isCorrect, isForgot) {
 function createProject(name) {
   const p = {
     id: uid(), name: name,
-    kps: [], stats: { today: todayStr, count: 0, correct: 0, attempts: 0 },
+    kps: [], stats: { today: todayKey(), count: 0, correct: 0, attempts: 0 },
     coolingPool: [], lastKilled: null, _celebrated: false, activeBatch: 1, reviewMode: false, reviewIntervalDays: DEFAULT_REVIEW_DAYS
   };
   data.projects.push(p);
@@ -3779,6 +3862,19 @@ function deleteProject(id) {
   const p = data.projects.find(p => p.id === id);
   if (!p) return;
   if (!confirm(`确定删除项目"${p.name}"及其所有题目？此操作不可恢复！`)) return;
+  // 回收这个项目独占的图片
+  const removedImgs = projectImageIds(p);
+  const stillUsed = new Set();
+  data.projects.forEach(other => {
+    if (other.id === id) return;
+    projectImageIds(other).forEach(imgId => stillUsed.add(imgId));
+  });
+  let cleaned = 0;
+  removedImgs.forEach(imgId => {
+    if (stillUsed.has(imgId)) return;
+    if (imageBank[imgId]) { delete imageBank[imgId]; cleaned++; }
+  });
+  if (cleaned) saveImageBank();
   data.projects = data.projects.filter(p => p.id !== id);
   if (data.activeProjectId === id) {
     data.activeProjectId = data.projects[0].id;
@@ -3816,13 +3912,13 @@ function renderProjectList() {
     const mastered = p.kps.filter(k => !k.hidden && k.currentLevel === 'mastered').length;
     const total = p.kps.filter(k => !k.hidden).length;
     div.innerHTML = `
-      <div class="kp-info" style="cursor:pointer;" onclick="switchProject('${p.id}')">
+      <div class="kp-info" style="cursor:pointer;" onclick="switchProject(${jsStr(p.id)})">
         <div class="kp-content">${escapeHtml(p.name)} ${isActive ? '(当前)' : ''}</div>
         <div class="kp-meta">${total} 知识点 · ${mastered} 已掌握 · ${p.kps.filter(k => k.hidden).length} 已斩杀</div>
       </div>
       <div style="display:flex;gap:6px;flex-shrink:0;">
-        <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();renameProjectPrompt('${p.id}','${escapeHtml(p.name)}')">重命名</button>
-        ${!isActive ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation();deleteProject('${p.id}')">删除</button>` : ''}
+        <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();renameProjectPrompt(${jsStr(p.id)},${jsStr(p.name)})">重命名</button>
+        ${!isActive ? `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation();deleteProject(${jsStr(p.id)})">删除</button>` : ''}
       </div>
     `;
     container.appendChild(div);
@@ -4059,12 +4155,12 @@ function renderUnderstandList() {
     const totalQ = ['choice','fill_blank','short_answer'].reduce((s, t) => s + (kp.questions[t] || []).length, 0);
     return `
     <div class="kp-item">
-      <div class="kp-info" style="cursor:pointer;" onclick="showKPOriginal('${kp.id}')">
-        <div class="kp-content">${escapeHtml(kp.content || kp.tags.join(' · ') || '(未命名)')}</div>
+      <div class="kp-info" style="cursor:pointer;" onclick="showKPOriginal(${jsStr(kp.id)})">
+        <div class="kp-content">${escapeHtml(kp.content || (Array.isArray(kp.tags) ? kp.tags.join(' · ') : '') || '(未命名)')}</div>
         <div class="kp-meta">${levelLabel(kp.currentLevel)} · <span class="${weightLabel(kp).cls}">${weightLabel(kp).emoji} ${weightLabel(kp).text}</span> · 仅了解 ${uoCount}/${totalQ} 题</div>
       </div>
       <div style="flex-shrink:0;">
-        <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();restoreFromUnderstand('${kp.id}')">全部恢复</button>
+        <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();restoreFromUnderstand(${jsStr(kp.id)})">全部恢复</button>
       </div>
     </div>`;
   }).join('');
@@ -4175,23 +4271,23 @@ function buildBatchSummary(batchNum) {
     const statusIcon = kp.hidden ? '💀' : isMastered ? '✅' : kp.currentLevel === 'short_answer' ? '📄' : kp.currentLevel === 'fill_blank' ? '✏️' : '📝';
     const statusLabel = kp.hidden ? '已斩杀' : isMastered ? '已掌握' : `停留在「${levelLabel(kp.currentLevel)}」`;
     return `
-      <div class="batch-kp-card${isWeak ? ' batch-kp-weak' : ''}" id="batchKp-${kp.id}">
+      <div class="batch-kp-card${isWeak ? ' batch-kp-weak' : ''}" id="batchKp-${escapeHtml(kp.id)}">
         <div class="batch-kp-header">
           <span class="batch-kp-idx">#${i + 1}</span>
           <span class="batch-kp-status">${statusIcon} ${statusLabel}</span>
           <span class="batch-kp-weight"><span class="${weightLabel(kp).cls}">${weightLabel(kp).emoji} ${weightLabel(kp).text}</span></span>
         </div>
-        <div class="batch-kp-content">${escapeHtml(kp.content || kp.tags.join(' · ') || '(未命名)')}</div>
+        <div class="batch-kp-content">${escapeHtml(kp.content || (Array.isArray(kp.tags) ? kp.tags.join(' · ') : '') || '(未命名)')}</div>
         <div class="batch-kp-meta">
-          <span>标签：${escapeHtml((kp.tags || []).join(' · ') || '无')}</span>
+          <span>标签：${escapeHtml((Array.isArray(kp.tags) ? kp.tags : []).join(' · ') || '无')}</span>
           <span>题目：选择${cQ} 填空${fQ} 简答${sQ}（共${totalKpQ}题）</span>
           ${uoCount > 0 ? `<span class="batch-kp-badge">仅了解 ${uoCount} 题</span>` : ''}
           ${kp.inWrongBook ? '<span class="batch-kp-badge" style="background:#fef3c7;color:#92400e;">★ 错题本</span>' : ''}
           ${isWeak ? '<span class="batch-kp-badge" style="background:#fee2e2;color:#991b1b;">⚠ 薄弱</span>' : ''}
         </div>
         <div class="batch-kp-actions">
-          <button class="btn btn-sm add-next-batch-btn" onclick="addToNextBatch('${kp.id}')"${kp.hidden ? ' disabled' : ''}>📥 加入下一批继续刷</button>
-          <button class="btn btn-sm btn-outline" onclick="viewKPQuestions('${kp.id}')">🔍 查看本题</button>
+          <button class="btn btn-sm add-next-batch-btn" onclick="addToNextBatch(${jsStr(kp.id)})"${kp.hidden ? ' disabled' : ''}>📥 加入下一批继续刷</button>
+          <button class="btn btn-sm btn-outline" onclick="viewKPQuestions(${jsStr(kp.id)})">🔍 查看本题</button>
         </div>
       </div>`;
   }).join('');
@@ -4289,9 +4385,9 @@ function viewKPQuestions(kpId) {
         answerHtml = `
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px;">
             <span class="ex-badge pending">待补答案</span>
-            <input type="text" id="qvAns-${q.id}" placeholder="${isShared ? '整组写法，如 (1)A (2)B (3)C' : t.key === 'choice' ? '填选项原文，或 A/B/C…（多选填 ABC）' : '填答案'}"
+            <input type="text" id="qvAns-${escapeHtml(q.id)}" placeholder="${isShared ? '整组写法，如 (1)A (2)B (3)C' : t.key === 'choice' ? '填选项原文，或 A/B/C…（多选填 ABC）' : '填答案'}"
                    style="flex:1;min-width:160px;padding:6px 10px;border:2px solid var(--border);border-radius:var(--radius-sm);font-size:.85rem;">
-            <button class="btn btn-sm btn-primary" onclick="saveMissingAnswer('${kp.id}','${t.key}','${q.id}')">保存</button>
+            <button class="btn btn-sm btn-primary" onclick="saveMissingAnswer(${jsStr(kp.id)},${jsStr(t.key)},${jsStr(q.id)})">保存</button>
           </div>`;
       } else if (t.key === 'choice' && isClozeGroup(q)) {
         // 题组式完型填空：每个空各有一组选项，答案按自己的字母回显
@@ -4352,15 +4448,15 @@ function viewKPQuestions(kpId) {
   overlay.id = 'qvOverlay';
   const drillMeta = kp.drill
     ? (() => { const s = drillGroupStats(kp); return `练习组 · ${s.total} 题 · ${s.rounds ? `已刷 ${s.rounds} 轮` : '还没刷过'}${s.wrong ? ` · 错题 ${s.wrong}` : ''}`; })()
-    : `${escapeHtml(kp.tags?.join(' · ') || '')} · ${levelLabel(kp.currentLevel)}${kp.currentLevel === 'mastered' ? ` · 复习 ${kp.reviewInterval || proj().reviewIntervalDays || DEFAULT_REVIEW_DAYS} 天` : ''} · <span class="${weightLabel(kp).cls}">${weightLabel(kp).emoji} ${weightLabel(kp).text}</span>`;
+    : `${escapeHtml((Array.isArray(kp.tags) ? kp.tags : []).join(' · '))} · ${levelLabel(kp.currentLevel)}${kp.currentLevel === 'mastered' ? ` · 复习 ${kp.reviewInterval || proj().reviewIntervalDays || DEFAULT_REVIEW_DAYS} 天` : ''} · <span class="${weightLabel(kp).cls}">${weightLabel(kp).emoji} ${weightLabel(kp).text}</span>`;
   overlay.innerHTML = `
     <div class="qv-card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
         <h3 style="margin:0;">🔍 ${escapeHtml((kp.content||'').slice(0, 50))}${(kp.content||'').length > 50 ? '...' : ''}</h3>
         <div style="display:flex;gap:8px;">
           ${kp.drill
-            ? `<button class="btn btn-sm btn-primary" onclick="document.getElementById('qvOverlay').remove();startDrill('${kp.id}','seq')">▶ 练这组</button>`
-            : `<button class="btn btn-sm" id="qvRegenBtn" onclick="regenerateKP('${kp.id}')">🔄 重新出题</button>`}
+            ? `<button class="btn btn-sm btn-primary" onclick="document.getElementById('qvOverlay').remove();startDrill(${jsStr(kp.id)},'seq')">▶ 练这组</button>`
+            : `<button class="btn btn-sm" id="qvRegenBtn" onclick="regenerateKP(${jsStr(kp.id)})">🔄 重新出题</button>`}
           <button class="btn btn-sm" onclick="document.getElementById('qvOverlay').remove()">✕ 关闭</button>
         </div>
       </div>
@@ -4703,8 +4799,8 @@ function printWrongbook() {
   let lines = [];
   wrongKPs.forEach((kp, i) => {
     lines.push('========================================');
-    lines.push('【知识点 ' + (i + 1) + '】' + (kp.content || kp.tags.join(' · ')));
-    if (kp.tags && kp.tags.length) lines.push('标签：' + kp.tags.join(', '));
+    lines.push('【知识点 ' + (i + 1) + '】' + (kp.content || (Array.isArray(kp.tags) ? kp.tags.join(' · ') : '')));
+    if (Array.isArray(kp.tags) && kp.tags.length) lines.push('标签：' + kp.tags.join(', '));
     lines.push('');
     ['choice', 'fill_blank', 'short_answer'].forEach(lvl => {
       const qs = kp.questions[lvl] || [];
@@ -4743,7 +4839,6 @@ function killCurrent() {
   renderBank();
   renderStudy();
 }
-
 
 
 // ═══ src/js/09-bank.js ═══
@@ -4794,16 +4889,16 @@ function renderKPItem(list, kp) {
       ? ` · <span class="ex-badge pending">待补答案 ${pendingQ}</span>`
       : '';
     div.innerHTML = `
-      <div class="kp-info" style="cursor:pointer;" onclick="viewKPQuestions('${kp.id}')" title="点击查看这一组的全部题目">
-        <div class="kp-content">${escapeHtml(kp.content || kp.tags.join(' · ') || '(未命名)')}</div>
+      <div class="kp-info" style="cursor:pointer;" onclick="viewKPQuestions(${jsStr(kp.id)})" title="点击查看这一组的全部题目">
+        <div class="kp-content">${escapeHtml(kp.content || (Array.isArray(kp.tags) ? kp.tags.join(' · ') : '') || '(未命名)')}</div>
         <div class="kp-meta">
           <span class="ex-badge ok">练习组</span> · ${totalQ} 题 · 已作答 ${s.seen}/${answerableTotal}（完成首轮） · 已掌握 ${s.mastered}/${answerableTotal}（全对达标） · ${s.rounds ? `已刷 ${s.rounds} 轮` : '还没刷过'}${s.wrong ? ` · <span style="color:var(--danger);">错题 ${s.wrong}</span>` : ''}${pendingBadge}
         </div>
       </div>
       <div style="display:flex;gap:6px;flex-shrink:0;">
-        <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();startDrill('${kp.id}','seq')">▶ 练这组</button>
-        <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();resetDrill('${kp.id}')">清零记录</button>
-        <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="event.stopPropagation();deleteKP('${kp.id}')" title="把这一组连同题目、进度一起删掉，不可恢复">🗑 删除</button>
+        <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();startDrill(${jsStr(kp.id)},'seq')">▶ 练这组</button>
+        <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();resetDrill(${jsStr(kp.id)})">清零记录</button>
+        <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="event.stopPropagation();deleteKP(${jsStr(kp.id)})" title="把这一组连同题目、进度一起删掉，不可恢复">🗑 删除</button>
       </div>
     `;
     list.appendChild(div);
@@ -4818,8 +4913,8 @@ function renderKPItem(list, kp) {
     ? ` · <span class="ex-badge pending">待补答案 ${pendingQ}</span>`
     : '';
   div.innerHTML = `
-    <div class="kp-info" style="cursor:pointer;" onclick="viewKPQuestions('${kp.id}')" title="点击查看知识点原文及所有题目">
-      <div class="kp-content">${escapeHtml(kp.content || kp.tags.join(' · ') || '(未命名)')}</div>
+    <div class="kp-info" style="cursor:pointer;" onclick="viewKPQuestions(${jsStr(kp.id)})" title="点击查看知识点原文及所有题目">
+      <div class="kp-content">${escapeHtml(kp.content || (Array.isArray(kp.tags) ? kp.tags.join(' · ') : '') || '(未命名)')}</div>
       <div class="kp-meta">
         <span class="level-dot ${kp.currentLevel === 'mastered' ? 'level-mastered' : kp.currentLevel === 'short_answer' ? 'level-short' : kp.currentLevel === 'fill_blank' ? 'level-fill' : 'level-choice'}"></span>
         ${batchLabel}${levelLabel(kp.currentLevel)} · ${totalQ} 题 · <span class="${weightLabel(kp).cls}">${weightLabel(kp).emoji} ${weightLabel(kp).text}</span>${respawnInfo}${pendingBadge}
@@ -4827,9 +4922,9 @@ function renderKPItem(list, kp) {
       </div>
     </div>
     <div style="display:flex;gap:6px;flex-shrink:0;">
-      ${kp.hidden ? `<button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();unkillKP('${kp.id}')">恢复</button>` : `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation();killKP('${kp.id}'); renderBank();">斩杀</button>`}
-      <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();resetKP('${kp.id}')">重置</button>
-      <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="event.stopPropagation();deleteKP('${kp.id}')" title="把这条知识点连同题目、进度一起删掉，不可恢复">🗑 删除</button>
+      ${kp.hidden ? `<button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();unkillKP(${jsStr(kp.id)})">恢复</button>` : `<button class="btn btn-sm btn-danger" onclick="event.stopPropagation();killKP(${jsStr(kp.id)}); renderBank();">斩杀</button>`}
+      <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();resetKP(${jsStr(kp.id)})">重置</button>
+      <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="event.stopPropagation();deleteKP(${jsStr(kp.id)})" title="把这条知识点连同题目、进度一起删掉，不可恢复">🗑 删除</button>
     </div>
   `;
   list.appendChild(div);
@@ -4844,21 +4939,18 @@ function deleteKP(kpId) {
   const kp = p.kps[i];
   const types = ['choice', 'fill_blank', 'short_answer'];
   const totalQ = types.reduce((s, t) => s + ((kp.questions && kp.questions[t]) || []).length, 0);
-  const name = kp.content || (kp.tags || []).join(' · ') || '(未命名)';
+  const name = kp.content || (Array.isArray(kp.tags) ? kp.tags : []).join(' · ') || '(未命名)';
   if (!confirm('删除「' + name + '」？\n\n这一组 ' + totalQ + ' 题会从题库里彻底移除，做过的记录一起清掉，删了没法恢复。\n（只想不再刷、但留着题目，用「斩杀」）')) return;
 
   // 图片回收：只删这组独占的，别的组还在用的留着
-  const mine = new Set();
-  types.forEach(t => ((kp.questions && kp.questions[t]) || []).forEach(q => {
-    (q.images || []).forEach(im => { if (im && im.id) mine.add(im.id); });
-  }));
+  const mine = kpImageIds(kp);
   if (mine.size) {
     const shared = new Set();
-    (p.kps || []).forEach(k => {
-      if (k.id === kpId) return;
-      types.forEach(t => ((k.questions && k.questions[t]) || []).forEach(q => {
-        (q.images || []).forEach(im => { if (im && im.id) shared.add(im.id); });
-      }));
+    (data.projects || []).forEach(other => {
+      (other.kps || []).forEach(k => {
+        if (other === p && k.id === kpId) return;
+        kpImageIds(k).forEach(imgId => shared.add(imgId));
+      });
     });
     let cleaned = 0;
     mine.forEach(id => {
@@ -5618,7 +5710,7 @@ async function doGenerate(text) {
       const cQ = kp.questions.choice?.length || 0;
       const fQ = kp.questions.fill_blank?.length || 0;
       const sQ = kp.questions.short_answer?.length || 0;
-      const tags = (kp.tags || []).join(' · ');
+    const tags = (Array.isArray(kp.tags) ? kp.tags : []).join(' · ');
       html += `<div class="ai-summary-card">
         <div class="ai-summary-card-title">${escapeHtml(kp.content || tags || '(未命名)')}</div>
         <div class="ai-summary-card-meta">
@@ -5655,7 +5747,7 @@ async function doGenerate(text) {
     autoBackup();
     toast(`导入完成！${allNewKPs.length} 个知识点已加入"${proj().name}"（已自动备份）`, 'success');
   } catch (e) {
-    status.innerHTML = `❌ ${e.message}`;
+    status.innerHTML = `❌ ${escapeHtml(e.message)}`;
     status.style.color = 'var(--danger)';
     panel.style.display = 'none';
     summary.style.display = 'none';
@@ -5687,27 +5779,44 @@ function manualImport() {
   switchTab('drill');
 }
 
+// 单项目导出时只带它引用到的图片，进度卡和题库迁移都不怕丢图
+function collectProjectImages(p) {
+  const out = {};
+  projectImageIds(p).forEach(id => {
+    const rec = imageBank[id];
+    if (rec && safeImageDataUrl(rec.dataUrl)) out[id] = rec;
+  });
+  return out;
+}
+// 导入备份里的图片：replace=true 用于覆盖恢复，false 只补本机没有的图片
+function loadImagesFrom(obj, replace) {
+  if (replace) imageBank = {};
+  if (!obj || typeof obj !== 'object') return 0;
+  let added = 0;
+  Object.keys(obj).forEach(k => {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') return;
+    const rec = obj[k];
+    if (!rec || typeof rec !== 'object') return;
+    const dataUrl = safeImageDataUrl(rec.dataUrl);
+    if (!dataUrl) return;
+    if (!replace && Object.prototype.hasOwnProperty.call(imageBank, k)) return;
+    imageBank[k] = { dataUrl: dataUrl, name: String(rec.name || '') };
+    added++;
+  });
+  return added;
+}
+
 function exportData() {
-  const exportObj = { type: 'full_backup', projects: data.projects, activeProjectId: data.activeProjectId, version: '3.0', exportedAt: new Date().toISOString() };
-  const blob = new Blob([JSON.stringify(exportObj, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = backupFileName('全部项目', new Date());
-  a.click();
-  URL.revokeObjectURL(url);
+  const exportObj = { type: 'full_backup', projects: data.projects, activeProjectId: data.activeProjectId, images: imageBank, version: '3.0', exportedAt: new Date().toISOString() };
+  downloadJSON(exportObj, backupFileName('全部项目', new Date()));
   toast('全部项目已导出，请妥善保存此文件', 'success');
 }
 
 function exportCurrentProject() {
   const p = proj();
   if (!p || (p.kps || []).length === 0) { toast('当前项目没有知识点，无需导出', 'error'); return; }
-  const exportObj = { type: 'single_project', projectName: p.name, project: p, version: '3.0', exportedAt: new Date().toISOString() };
-  const blob = new Blob([JSON.stringify(exportObj, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = backupFileName(p.name, new Date());
-  a.click();
-  URL.revokeObjectURL(url);
+  const exportObj = { type: 'single_project', projectName: p.name, project: p, images: collectProjectImages(p), version: '3.0', exportedAt: new Date().toISOString() };
+  downloadJSON(exportObj, backupFileName(p.name, new Date()));
   toast('"' + p.name + '" 已导出（不含其他项目进度）', 'success');
 }
 
@@ -5919,14 +6028,9 @@ function applyProgressCard(card) {
 // Silent auto-backup — no toast, just downloads (always full backup for safety)
 function autoBackup() {
   try {
-    const exportObj = { type: 'full_backup', projects: data.projects, activeProjectId: data.activeProjectId, version: '3.0', exportedAt: new Date().toISOString() };
-    const blob = new Blob([JSON.stringify(exportObj, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
+    const exportObj = { type: 'full_backup', projects: data.projects, activeProjectId: data.activeProjectId, images: imageBank, version: '3.0', exportedAt: new Date().toISOString() };
     const cur = data.projects.find(p => p.id === data.activeProjectId) || data.projects[0];
-    a.href = url; a.download = backupFileName(cur && cur.name, new Date());
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadJSON(exportObj, backupFileName(cur && cur.name, new Date()));
   } catch(e) { /* silent fail */ }
 }
 
@@ -5963,7 +6067,7 @@ function importData(event) {
         );
         if (!choice) {
           // Add as new project — preserves all existing projects untouched
-          if (!p.id) p.id = uid();
+          if (!p.id || data.projects.some(pr => pr.id === p.id)) p.id = uid();
           // Ensure unique name
           const existingNames = data.projects.map(pr => pr.name);
           let finalName = pName;
@@ -5972,6 +6076,7 @@ function importData(event) {
           p.name = finalName;
           data.projects.push(p);
           data.activeProjectId = p.id;
+          if (loadImagesFrom(imported.images, false)) saveImageBank();
           data.currentKP = null; data.currentQuestion = null;
           saveData(data);
           renderBank(); renderStudy(); updateTopBar();
@@ -5981,6 +6086,7 @@ function importData(event) {
         // Merge into current — 逐条取优，不覆盖
         const mergeRes = mergeProjectInto(proj(), p);
         proj().coolingPool = [];
+        if (loadImagesFrom(imported.images, false)) saveImageBank();
         data.currentKP = null; data.currentQuestion = null;
         saveData(data);
         renderBank(); renderStudy(); updateTopBar();
@@ -5993,6 +6099,7 @@ function importData(event) {
         const doMerge = confirm('检测到 ' + imported.projects.length + ' 个项目的完整备份。\n\n"确定" = 合并（推荐，保留本机进度，逐条取优）\n"取消" = 其他处理方式');
         if (doMerge) {
           const r = mergeAllProjects(imported.projects);
+          if (loadImagesFrom(imported.images, false)) saveImageBank();
           data.currentKP = null; data.currentQuestion = null;
           saveData(data);
           renderBank(); renderStudy(); updateTopBar();
@@ -6002,6 +6109,8 @@ function importData(event) {
         if (confirm('是否改为「覆盖恢复」？\n\n"确定" = 用备份替换本机全部数据（会丢弃本机现有进度）\n"取消" = 不导入')) {
           data.projects = imported.projects;
           data.activeProjectId = imported.activeProjectId || imported.projects[0].id;
+          loadImagesFrom(imported.images, true);
+          saveImageBank();
           data.currentKP = null; data.currentQuestion = null;
           saveData(data);
           renderBank(); renderStudy(); updateTopBar();
@@ -6028,6 +6137,7 @@ function importData(event) {
       assignBatches(importKPs);
       proj().kps = proj().kps.concat(importKPs);
       proj().coolingPool = [];
+      if (loadImagesFrom(imported.images, false)) saveImageBank();
       saveData(data);
       renderBank(); renderStudy(); updateTopBar();
       toast('已导入 ' + importKPs.length + ' 个知识点', 'success');
@@ -6042,12 +6152,24 @@ function importData(event) {
 function clearAll() {
   const p = proj();
   if (!confirm('确定要清空项目"' + p.name + '"的所有题库数据吗？此操作不可恢复！')) return;
+  const removedImgs = projectImageIds(p);
+  const stillUsed = new Set();
+  data.projects.forEach(other => {
+    if (other.id === p.id) return;
+    projectImageIds(other).forEach(imgId => stillUsed.add(imgId));
+  });
+  let cleaned = 0;
+  removedImgs.forEach(imgId => {
+    if (stillUsed.has(imgId)) return;
+    if (imageBank[imgId]) { delete imageBank[imgId]; cleaned++; }
+  });
+  if (cleaned) saveImageBank();
   p.kps = [];
   p.coolingPool = [];
   p.lastKilled = null;
   p._celebrated = false;
   p.activeBatch = 1;
-  p.stats = { today: todayStr, count: 0, correct: 0, attempts: 0 };
+  p.stats = { today: todayKey(), count: 0, correct: 0, attempts: 0 };
   saveData(data);
   renderBank(); renderStudy(); updateTopBar();
   toast('项目"' + p.name + '"的数据已清空', 'info');
@@ -6193,7 +6315,7 @@ function switchTab(name) {
 function renderStats() {
   const p = proj();
   if (!p) return;
-  const today = p.stats.today === todayStr ? p.stats.count : 0;
+  const today = p.stats.today === todayKey() ? p.stats.count : 0;
   const total = p.stats.count || 0;
   const correct = p.stats.correct || 0;
   const attempts = p.stats.attempts || 0;
@@ -6216,8 +6338,8 @@ function renderStats() {
     document.getElementById('statsWeak').innerHTML = `
       <p style="font-size:.8rem;color:var(--text-muted);margin-bottom:8px;">🔍 当前最薄弱知识点（按熟练度排序，点击可查看详情）</p>
       ${weak.map((k, i) => `
-        <div class="weak-row" style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);font-size:.85rem;cursor:pointer;" onclick="viewKPQuestions('${k.id}')" title="点击查看知识点原文及所有题目">
-          <span class="weak-name">${i+1}. ${escapeHtml((k.content || k.tags.join('·')).slice(0, 50))}${(k.content||'').length > 50 ? '...' : ''}</span>
+        <div class="weak-row" style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);font-size:.85rem;cursor:pointer;" onclick="viewKPQuestions(${jsStr(k.id)})" title="点击查看知识点原文及所有题目">
+          <span class="weak-name">${i+1}. ${escapeHtml((k.content || (Array.isArray(k.tags) ? k.tags.join('·') : '')).slice(0, 50))}${(k.content||'').length > 50 ? '...' : ''}</span>
           <span class="weak-tags" style="display:flex;gap:12px;color:var(--text-muted);font-size:.75rem;flex-shrink:0;">
             <span>${levelLabel(k.currentLevel)}</span>
             <span>第${k.batch || 1}批</span>
@@ -6541,13 +6663,13 @@ function renderDrillList() {
           <div class="drill-meta">${badges}</div>
         </div>
         <div class="drill-btns">
-          <button class="btn btn-sm btn-primary" onclick="startDrill('${kp.id}','seq')" title="${startTitle}">${startLabel}</button>
-          <button class="btn btn-sm" onclick="startExam('${kp.id}')" title="整份原题重做：计时、交卷、算总分">📝 模拟考试</button>
-          ${s.wrong ? `<button class="btn btn-sm btn-ghost" onclick="startDrill('${kp.id}','wrong')" title="只刷这一组里做错过的题">🔁 只练错题</button>` : ''}
-          ${(s.wrong + s.partial) ? `<button class="btn btn-sm btn-ghost" onclick="startDrill('${kp.id}','weak')" title="只刷做错或没全对的题，全对的跳过">🎯 只练没全对的</button>` : ''}
-          <button class="btn btn-sm btn-ghost" onclick="startDrill('${kp.id}','random')" title="打乱题目顺序再刷，防止靠位置记住答案">🔀 乱序</button>
-          <button class="btn btn-sm btn-ghost" onclick="viewKPQuestions('${kp.id}')" title="查看这一组所有题目和参考答案">查看题目</button>
-          <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="deleteKP('${kp.id}')" title="把这一组连同题目、进度一起删掉，不可恢复">🗑</button>
+          <button class="btn btn-sm btn-primary" onclick="startDrill(${jsStr(kp.id)},'seq')" title="${startTitle}">${startLabel}</button>
+          <button class="btn btn-sm" onclick="startExam(${jsStr(kp.id)})" title="整份原题重做：计时、交卷、算总分">📝 模拟考试</button>
+          ${s.wrong ? `<button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'wrong')" title="只刷这一组里做错过的题">🔁 只练错题</button>` : ''}
+          ${(s.wrong + s.partial) ? `<button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'weak')" title="只刷做错或没全对的题，全对的跳过">🎯 只练没全对的</button>` : ''}
+          <button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'random')" title="打乱题目顺序再刷，防止靠位置记住答案">🔀 乱序</button>
+          <button class="btn btn-sm btn-ghost" onclick="viewKPQuestions(${jsStr(kp.id)})" title="查看这一组所有题目和参考答案">查看题目</button>
+          <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="deleteKP(${jsStr(kp.id)})" title="把这一组连同题目、进度一起删掉，不可恢复">🗑</button>
         </div>
       </div>`;
   }).join('');
@@ -7217,11 +7339,11 @@ function drillFinishRound() {
     </p>
     <p style="color:var(--text-muted);font-size:.8rem;margin-bottom:12px;">本组进度：已作答 ${s.seen}/${answerableTotal}（完成首轮） · 已掌握 ${s.mastered}/${answerableTotal}（全对达标）。下一轮排序：错题 → 部分对 → 未作答 → 已掌握。</p>
     <div class="btn-row">
-      <button class="btn btn-primary" onclick="startDrill('${kp.id}','seq')">🔁 再刷一遍</button>
-      ${wrongNow ? `<button class="btn" onclick="startDrill('${kp.id}','wrong')">只练本轮错题（${wrongNow}）</button>` : ''}
-      ${(wrongNow + partialNow) ? `<button class="btn" onclick="startDrill('${kp.id}','weak')">只练没全对的（${wrongNow + partialNow}）</button>` : ''}
-      <button class="btn btn-ghost" onclick="startDrill('${kp.id}','random')" title="打乱题目顺序再刷一遍">🔀 乱序再刷</button>
-      ${nextKp ? `<button class="btn btn-ghost" onclick="startDrill('${nextKp.id}','seq')">下一组 →</button>` : ''}
+      <button class="btn btn-primary" onclick="startDrill(${jsStr(kp.id)},'seq')">🔁 再刷一遍</button>
+      ${wrongNow ? `<button class="btn" onclick="startDrill(${jsStr(kp.id)},'wrong')">只练本轮错题（${wrongNow}）</button>` : ''}
+      ${(wrongNow + partialNow) ? `<button class="btn" onclick="startDrill(${jsStr(kp.id)},'weak')">只练没全对的（${wrongNow + partialNow}）</button>` : ''}
+      <button class="btn btn-ghost" onclick="startDrill(${jsStr(kp.id)},'random')" title="打乱题目顺序再刷一遍">🔀 乱序再刷</button>
+      ${nextKp ? `<button class="btn btn-ghost" onclick="startDrill(${jsStr(nextKp.id)},'seq')">下一组 →</button>` : ''}
       <button class="btn btn-ghost" onclick="exitDrill()">返回列表</button>
     </div>`;
   renderBank();
@@ -8294,9 +8416,9 @@ function stopExtract() {
 
 function _extractStatusHtml(extra) {
   const run = _extractRun;
-  if (!run) return extra || '';
+  if (!run) return escapeHtml(extra || '');
   const sec = Math.round((Date.now() - run.t0) / 1000);
-  return `已用 ${sec} 秒 · ${extra || ''}`;
+  return `已用 ${sec} 秒 · ${escapeHtml(extra || '')}`;
 }
 
 // 跑一段：带超时，失败（不是被停止）就再试一次
@@ -9231,7 +9353,7 @@ function loadSampleProject() {
   if (emptyDefault) {
     p = emptyDefault;
     p.name = SAMPLE_NAME;
-    p.stats = { today: todayStr, count: 0, correct: 0, attempts: 0 };
+    p.stats = { today: todayKey(), count: 0, correct: 0, attempts: 0 };
     p.coolingPool = [];
     p.lastKilled = null;
     p._celebrated = false;
@@ -9241,7 +9363,7 @@ function loadSampleProject() {
   } else {
     p = {
       id: uid(), name: SAMPLE_NAME, kps: [],
-      stats: { today: todayStr, count: 0, correct: 0, attempts: 0 },
+      stats: { today: todayKey(), count: 0, correct: 0, attempts: 0 },
       coolingPool: [], lastKilled: null, _celebrated: false,
       activeBatch: 1, reviewMode: false, reviewIntervalDays: DEFAULT_REVIEW_DAYS
     };
@@ -9355,6 +9477,10 @@ function init() {
     (project.kps || []).forEach(kp => {
       if (!kp.currentLevel || kp.currentLevel === 'choice') { /* fine */ }
       if (!kp.questions) kp.questions = { choice: [], fill_blank: [], short_answer: [] };
+      if (!Array.isArray(kp.tags)) kp.tags = kp.tags ? [String(kp.tags)] : [];
+      ['choice', 'fill_blank', 'short_answer'].forEach(t => {
+        if (!Array.isArray(kp.questions[t])) kp.questions[t] = [];
+      });
       // 老数据迁移：之前导入的题目（AI 抽取的 imported、手动导入的标签）没有 drill 标记，补上并归到练习模式
       if (kp.drill === undefined && (kp.imported || (kp.tags || []).indexOf('手动导入') >= 0)) kp.drill = true;
       if (kp.drill) {
@@ -9403,7 +9529,7 @@ function init() {
       });
     });
     // Ensure project has all required fields
-    if (!project.stats) project.stats = { today: todayStr, count: 0, correct: 0, attempts: 0 };
+    if (!project.stats) project.stats = { today: todayKey(), count: 0, correct: 0, attempts: 0 };
     if (!project.coolingPool) project.coolingPool = [];
     if (project.lastKilled === undefined) project.lastKilled = null;
     if (project._celebrated === undefined) project._celebrated = false;
@@ -9441,15 +9567,14 @@ async function boot() {
 
   // Reset today stats if new day (all projects)
   (data.projects || []).forEach(p => {
-    if (!p.stats) p.stats = { today: '', count: 0, correct: 0, attempts: 0 };
-    if (p.stats.today !== todayStr) { p.stats.today = todayStr; p.stats.count = 0; }
+    ensureToday(p);
     if (!p.coolingPool) p.coolingPool = [];
     if (p.lastKilled === undefined) p.lastKilled = null;
     if (p._celebrated === undefined) p._celebrated = false;
   });
 
   if (!data.projects || data.projects.length === 0) {
-    data.projects = [{ id: uid(), name: '默认项目', kps: [], stats: { today: todayStr, count: 0, correct: 0, attempts: 0 }, coolingPool: [], lastKilled: null, _celebrated: false, activeBatch: 1, reviewMode: false, reviewIntervalDays: 2 }];
+    data.projects = [{ id: uid(), name: '默认项目', kps: [], stats: { today: todayKey(), count: 0, correct: 0, attempts: 0 }, coolingPool: [], lastKilled: null, _celebrated: false, activeBatch: 1, reviewMode: false, reviewIntervalDays: 2 }];
     data.activeProjectId = data.projects[0].id;
   }
 
@@ -9495,8 +9620,9 @@ function questionImagesHtml(q, kp) {
   const parts = [];
   imgs.forEach(im => {
     const rec = imageBank[im.id];
-    if (rec && rec.dataUrl) {
-      parts.push('<img src="' + rec.dataUrl + '" alt="图' + (im.marker || '') + '" title="图' + (im.marker || '') + '">');
+    const src = rec && safeImageDataUrl(rec.dataUrl);
+    if (src) {
+      parts.push('<img src="' + escapeHtml(src) + '" alt="图' + escapeHtml(im.marker || '') + '" title="图' + escapeHtml(im.marker || '') + '">');
     }
   });
   return parts.length ? '<div class="q-images">' + parts.join('') + '</div>' : '';
@@ -9532,7 +9658,7 @@ function questionBodyHtml(q, o) {
   const oninput = exam ? ' oninput="examSaveInput()"' : '';
   const submitLabel = opt.submitLabel || '提交';
 
-  let html = `<div class="question-type-badge ${badgeClass(q.type, q)}" style="display:inline-block;margin-bottom:8px;">${typeLabel}</div>`;
+  let html = `<div class="question-type-badge ${badgeClass(q.type, q)}" style="display:inline-block;margin-bottom:8px;">${escapeHtml(typeLabel)}</div>`;
   if (shared) {
     html += `<div><span class="shared-note">🔗 共用选项题 · 共 ${q.subs.length} 小题（整组算一道题）</span></div>`;
   } else if (q.shared) {
@@ -9709,11 +9835,15 @@ function normalizeQuestionItem(raw, idx) {
     if (part && typeof part === 'object') {
       if (part.img !== undefined && part.img !== null) {
         const v = part.img;
+        const inlineUrl = typeof v === 'string' ? safeImageDataUrl(v)
+          : (v && typeof v === 'object' ? safeImageDataUrl(v.dataUrl) : '');
         // 图自带 base64（一站式 JSON）：直接收下，不用再配 imgN 文件
-        if (typeof v === 'string' && /^data:image\//i.test(v)) {
-          inlineImages.push({ dataUrl: v, marker: images.length + inlineImages.length + 1 });
-        } else if (v && typeof v === 'object' && typeof v.dataUrl === 'string' && /^data:image\//i.test(v.dataUrl)) {
-          inlineImages.push({ dataUrl: v.dataUrl, marker: images.length + inlineImages.length + 1, name: v.name || '' });
+        if (inlineUrl) {
+          inlineImages.push({
+            dataUrl: inlineUrl,
+            marker: images.length + inlineImages.length + 1,
+            name: (v && typeof v === 'object' && v.name) ? String(v.name) : ''
+          });
         } else {
           images.push(String(v));
         }
@@ -9747,12 +9877,12 @@ function normalizeQuestionItem(raw, idx) {
   };
 
   if (kind === 'single' || kind === 'multi') {
-    item.options = (raw.options || []).map(o => normOptionText(o)).filter(Boolean);
+    item.options = (Array.isArray(raw.options) ? raw.options : []).map(o => normOptionText(o)).filter(Boolean);
     item.multi = kind === 'multi';
     if (!item.options.length) { res.reason = '选择题没有选项'; return res; }
   } else if (kind === 'shared') {
-    const subs = (raw.subquestions || []).map(s => String(s == null ? '' : s).trim()).filter(Boolean);
-    item.options = (raw.options || []).map(o => normOptionText(o)).filter(Boolean);
+    const subs = (Array.isArray(raw.subquestions) ? raw.subquestions : []).map(s => String(s == null ? '' : s).trim()).filter(Boolean);
+    item.options = (Array.isArray(raw.options) ? raw.options : []).map(o => normOptionText(o)).filter(Boolean);
     if (!subs.length) { res.reason = '共用选项题没有小题'; return res; }
     if (!item.options.length) { res.reason = '共用选项题没有选项'; return res; }
     const letters = parseSharedAnswerString(answer, subs.length);
@@ -9777,7 +9907,7 @@ function normalizeQuestionItem(raw, idx) {
       item.subs = gestalt.map((g, i) => ({
         subNo: String(g.no || ('(' + (i + 1) + ')')),
         text: '',
-        options: g.options.map(o => normOptionText(o)).filter(Boolean),
+        options: (Array.isArray(g.options) ? g.options : []).map(o => normOptionText(o)).filter(Boolean),
         answer: ansLetters[i] || ''
       }));
       if (!item.subs.every(s => s.answer)) item.needsAnswer = true;
@@ -10369,11 +10499,17 @@ function examKp() {
   return examKpOf(examState && examState.list[examState.idx]);
 }
 
+function examIsActive() {
+  return !!(examState && !examState.submitted && !examState.result
+    && Array.isArray(examState.list) && examState.list.length > 0);
+}
+
 function startExam(kpId) {
   const kp = proj().kps.find(k => k.id === kpId);
   if (!kp) return;
   const list = drillAllQuestions(kp).filter(x => !x.q.needsAnswer);
   if (!list.length) { toast('这组没有能判分的题（可能都待补答案）', 'error'); return; }
+  if (examIsActive() && !confirm('当前有一场考试还没交卷，开始新考试会放弃它。是否继续？')) return;
   if (examState && examState.timer) clearInterval(examState.timer);
   if (drillState && drillHasProgress(drillState)) drillSaveProgress();   // 去考试前把练习进度留住
   drillState = null;
@@ -10740,12 +10876,12 @@ function renderExamResult() {
     const selfBtns = r.sc.auto ? '' : `
       <div class="btn-row" style="margin-top:8px;align-items:center;">
         <span style="font-size:.82rem;color:var(--text-muted);">对照参考答案给自己填分（0 ~ ${fmtScore(r.sc.full)} 分，踩中得分点就给分，答错不倒扣）：</span>
-        <input type="number" id="examSelf-${q.id}" class="exam-self-input" min="0" max="${fmtScore(r.sc.full)}" step="0.5" value="${r.selfTier ? fmtScore(r.sc.earned) : ''}" placeholder="0~${fmtScore(r.sc.full)}" onchange="examSelfCustom('${q.id}')">
+        <input type="number" id="examSelf-${escapeHtml(q.id)}" class="exam-self-input" min="0" max="${fmtScore(r.sc.full)}" step="0.5" value="${r.selfTier ? fmtScore(r.sc.earned) : ''}" placeholder="0~${fmtScore(r.sc.full)}" onchange="examSelfCustom(${jsStr(q.id)})">
         <span style="font-size:.82rem;color:var(--text-muted);">/ ${fmtScore(r.sc.full)} 分</span>
       </div>`;
     return `<div class="exam-row">
       <div class="exam-row-head">
-        <span class="question-type-badge ${badgeClass(q.type, q)}">${typeLabel}</span>
+        <span class="question-type-badge ${badgeClass(q.type, q)}">${escapeHtml(typeLabel)}</span>
         <span style="font-size:.8rem;color:var(--text-muted);">第 ${i + 1} 题${q.num ? ' · 原题号 ' + escapeHtml(q.num) : ''}</span>
         ${scoreLine}
       </div>
@@ -10785,10 +10921,10 @@ function renderExamResult() {
       ${isPaper
         ? `<button class="btn btn-primary" onclick="paperAgain()">🎲 再抽一份</button>
            <button class="btn btn-ghost" onclick="exitExam()">返回列表</button>
-           ${badCount ? `<button class="btn" onclick="paperRetry('${st.paper.id}', true)">🎯 只重做错的（${badCount} 题）</button>` : ''}`
-        : `<button class="btn btn-primary" onclick="startExam('${kp.id}')">🔁 再做一遍</button>
+           ${badCount ? `<button class="btn" onclick="paperRetry(${jsStr(st.paper.id)}, true)">🎯 只重做错的（${badCount} 题）</button>` : ''}`
+        : `<button class="btn btn-primary" onclick="startExam(${jsStr(kp.id)})">🔁 再做一遍</button>
            <button class="btn btn-ghost" onclick="exitExam()">返回列表</button>
-           <button class="btn btn-ghost" onclick="startDrill('${kp.id}','weak')">🎯 去练没全对的</button>`}
+           <button class="btn btn-ghost" onclick="startDrill(${jsStr(kp.id)},'weak')">🎯 去练没全对的</button>`}
       <button class="btn btn-ghost" onclick="paperPrintWindow(false)" title="按这份卷子的题序和选项顺序打印空白卷">🖨 打印空白卷</button>
       <button class="btn btn-ghost" onclick="paperPrintWindow(true)" title="卷子后面另起一页附参考答案与解析">🖨 打印答案版</button>
     </div>
@@ -11355,15 +11491,15 @@ function paperShuffleArr(list, rand) {
 function paperPick(pool, cfg, rnd) {
   const c = cfg || {};
   const rand = rnd || Math.random;
-  const seen = Object.create(null);
+  const seen = new Set();
   const out = [];
   const take = x => {
-    if (!x || !x.q || seen[x.q.id]) return false;
-    seen[x.q.id] = 1;
+    if (!x || !x.q || seen.has(x.q)) return false;
+    seen.add(x.q);
     out.push(x);
     return true;
   };
-  const restOf = pred => pool.filter(x => !seen[x.q.id] && (!pred || pred(x)));
+  const restOf = pred => pool.filter(x => !seen.has(x.q) && (!pred || pred(x)));
   const quotaTotal = paperQuotaTotal(c);
 
   if (quotaTotal > 0) {
@@ -11508,10 +11644,16 @@ function paperFindQuestion(qid) {
 
 let paperPanelSel = null;   // 勾选中的知识点 id 集合；null = 还没打开过
 let paperPanelSeen = new Set();   // 上次打开面板时见过的组，用来把新导入的组自动勾上
+let paperPanelProjectId = null;   // 面板选择属于哪个项目，切换项目后重新开始
 
 function openPaperPanel() {
   const scopes = paperScopes();
   if (!scopes.length) { toast('题库里还没有能判分的题', 'error'); return; }
+  if (paperPanelProjectId !== data.activeProjectId) {
+    paperPanelProjectId = data.activeProjectId;
+    paperPanelSel = new Set();
+    paperPanelSeen = new Set();
+  }
   if (!paperPanelSel) paperPanelSel = new Set();
   scopes.forEach(s => { if (!paperPanelSeen.has(s.kp.id)) paperPanelSel.add(s.kp.id); });
   paperPanelSeen = new Set(scopes.map(s => s.kp.id));
@@ -11664,7 +11806,7 @@ function renderPaperPanel() {
     const badges = [`${s.total} 题`, s.wrong ? `<span style="color:var(--danger);">错 ${s.wrong}</span>` : '', s.untried ? `没做 ${s.untried}` : '']
       .filter(Boolean).join(' · ');
     return `<label class="paper-scope-row">
-      <input type="checkbox" data-kp="${s.kp.id}" ${sel.has(s.kp.id) ? 'checked' : ''} onclick="paperSelClick('${s.kp.id}', this.checked)">
+      <input type="checkbox" data-kp="${escapeHtml(s.kp.id)}" ${sel.has(s.kp.id) ? 'checked' : ''} onclick="paperSelClick(${jsStr(s.kp.id)}, this.checked)">
       <span class="paper-scope-name">${s.drill ? '🎯' : '📘'} ${escapeHtml(s.kp.content || '未命名')}</span>
       <span class="paper-scope-meta">${badges}</span>
     </label>`;
@@ -11811,6 +11953,7 @@ function paperGenerate() {
 
 function startPaper(items, cfg) {
   if (!items || !items.length) { toast('没有抽到题', 'error'); return; }
+  if (typeof examIsActive === 'function' && examIsActive() && !confirm('当前有一场考试还没交卷，开始新卷会放弃它。是否继续？')) return;
   if (drillState && drillHasProgress(drillState)) drillSaveProgress();
   drillState = null;
   if (examState && examState.timer) clearInterval(examState.timer);
@@ -12078,9 +12221,9 @@ function renderPaperHist() {
         <span class="paper-hist-meta">${when} · ${n} 题 · ${fmtScore(r.score)} / ${fmtScore(r.full)} 分 · 用时 ${examFmtTime(r.seconds || 0)}${bad ? ' · 错 ' + bad : ''}</span>
       </div>
       <div class="btn-row">
-        <button class="btn btn-sm" onclick="paperRetry('${r.id}',false)" title="按这份卷子的题再考一遍">🔁 重做整卷</button>
-        ${bad ? `<button class="btn btn-sm btn-ghost" onclick="paperRetry('${r.id}',true)" title="只考这份卷子里做错或没全对的题">🎯 只重做错的</button>` : ''}
-        <button class="btn btn-sm btn-ghost" onclick="paperDelete('${r.id}')" title="删掉这条记录">🗑</button>
+        <button class="btn btn-sm" onclick="paperRetry(${jsStr(r.id)},false)" title="按这份卷子的题再考一遍">🔁 重做整卷</button>
+        ${bad ? `<button class="btn btn-sm btn-ghost" onclick="paperRetry(${jsStr(r.id)},true)" title="只考这份卷子里做错或没全对的题">🎯 只重做错的</button>` : ''}
+        <button class="btn btn-sm btn-ghost" onclick="paperDelete(${jsStr(r.id)})" title="删掉这条记录">🗑</button>
       </div>
     </div>`;
   }).join('');
@@ -12134,7 +12277,8 @@ function paperPrintHtml(items, o) {
     const out = [];
     imgs.forEach(im => {
       const rec = bank[im.id];
-      if (rec && rec.dataUrl) out.push('<img src="' + esc(rec.dataUrl) + '" alt="图' + esc(im.marker || '') + '">');
+      const src = rec && safeImageDataUrl(rec.dataUrl);
+      if (src) out.push('<img src="' + esc(src) + '" alt="图' + esc(im.marker || '') + '">');
     });
     return out.length ? '<div class="pq-imgs">' + out.join('') + '</div>' : '';
   };
@@ -12338,6 +12482,7 @@ if (typeof window !== 'undefined' && window.addEventListener) {
     } catch (e) {}
   });
 }
+
 </script>
 <div class="page-footer">⚠️ AI 生成的题目可能存在疏漏。如发现错题，可点答题后的「反馈」跳过该题，或在题库页重置该知识点重做。</div>
 </body>

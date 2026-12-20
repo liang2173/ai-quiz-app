@@ -2,7 +2,18 @@
 // 1. UTILITY
 // ──────────────────────────────────────
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
-function escapeHtml(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+// 放进 onclick/onchange 里当字符串参数用：先按 JS 字符串规则转义，再按 HTML 属性转义
+function jsStr(v) {
+  return escapeHtml(JSON.stringify(String(v == null ? '' : v)));
+}
+// 图片只接受常见位图的 base64 data URL，避免 SVG / 伪造属性混进 <img>
+function safeImageDataUrl(v) {
+  const s = String(v == null ? '' : v).trim();
+  return /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,[A-Za-z0-9+/=\s]+$/i.test(s) ? s : '';
+}
 function shuffle(arr) { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; }
 
 // 自动备份的文件名：一眼看出是哪个项目、什么时候存的（比 iso 时间戳好认）
@@ -23,6 +34,7 @@ function backupFileName(projectName, when) {
 // ──────────────────────────────────────
 const IMG_KEY = 'quiz_app_images';
 let imageBank = {};
+let imageBankStoredKeys = new Set();
 async function loadImageBank() {
   let local = {};
   try { local = JSON.parse(localStorage.getItem(IMG_KEY) || '{}') || {}; } catch { local = {}; }
@@ -31,6 +43,7 @@ async function loadImageBank() {
     const fromDb = {};
     rows.forEach(r => { if (r.value && r.value.dataUrl) fromDb[r.key] = r.value; });
     imageBank = Object.assign({}, local, fromDb);
+    imageBankStoredKeys = new Set(Object.keys(imageBank));
     // 把还留在 localStorage 的旧图片迁进 IDB，然后清掉那份大 JSON
     const missing = Object.keys(local).filter(k => !fromDb[k]);
     for (const k of missing) {
@@ -43,13 +56,36 @@ async function loadImageBank() {
     }
   } catch (e) {
     imageBank = local;  // IDB 不可用就继续用 localStorage
+    imageBankStoredKeys = new Set(Object.keys(imageBank));
   }
 }
 function saveImageBank() {
-  Object.keys(imageBank).forEach(k => { idbPut('images', k, imageBank[k]).catch(() => {}); });
+  const keys = Object.keys(imageBank);
+  // 删除的图片要从 IDB 和 localStorage 都清掉，否则越攒越多
+  Array.from(imageBankStoredKeys).forEach(k => {
+    if (!Object.prototype.hasOwnProperty.call(imageBank, k)) idbDel('images', k).catch(() => {});
+  });
+  keys.forEach(k => { idbPut('images', k, imageBank[k]).catch(() => {}); });
   try { localStorage.setItem(IMG_KEY, JSON.stringify(imageBank)); }
   catch (e) { /* 图片总量超过 localStorage 配额就只靠 IndexedDB */ }
+  imageBankStoredKeys = new Set(keys);
   return true;
+}
+// 一个知识点（含组级图片）引用的图片 id
+function kpImageIds(kp) {
+  const ids = new Set();
+  ['choice', 'fill_blank', 'short_answer'].forEach(t => {
+    ((kp && kp.questions && kp.questions[t]) || []).forEach(q => {
+      (q.images || []).forEach(im => { if (im && im.id) ids.add(String(im.id)); });
+    });
+  });
+  ((kp && kp.images) || []).forEach(im => { if (im && im.id) ids.add(String(im.id)); });
+  return ids;
+}
+function projectImageIds(p) {
+  const ids = new Set();
+  ((p && p.kps) || []).forEach(kp => kpImageIds(kp).forEach(id => ids.add(id)));
+  return ids;
 }
 
 function imageMimeByName(name) {
@@ -349,4 +385,3 @@ async function imageBytesToDataUrl(bytes, mime) {
     return null;  // SVG 等浏览器解不了的格式直接跳过，不阻塞文字解析
   }
 }
-

@@ -28,6 +28,11 @@ const src = [
   splitPromptDecl,
   systemPromptDecl,
   fn('01-utility.js', 'uid'),
+  fn('01-utility.js', 'escapeHtml'),
+  fn('01-utility.js', 'jsStr'),
+  fn('01-utility.js', 'safeImageDataUrl'),
+  fn('01-utility.js', 'kpImageIds'),
+  fn('01-utility.js', 'projectImageIds'),
   fn('08-study.js', 'normalizeFillText'),
   fn('08-study.js', 'levenshtein'),
   fn('08-study.js', 'checkFillAnswer'),
@@ -52,6 +57,8 @@ const src = [
   fn('04-engine.js', 'answerableQs'),
   fn('04-engine.js', 'isPendingKP'),
   fn('04-engine.js', 'getLevelOrder'),
+  fn('04-engine.js', 'normalizeCurrentLevel'),
+  fn('04-engine.js', 'previousLevelOf'),
   fn('13-extract.js', 'normalizeForMatch'),
   fn('13-extract.js', 'stripLineDecor'),
   fn('13-extract.js', 'scanQuestionHeads'),
@@ -157,6 +164,8 @@ const src = [
   fn('18-paper.js', 'paperPick'),
   fn('18-paper.js', 'paperShuffleView'),
   fn('18-paper.js', 'paperPrintHtml'),
+  fn('03-store.js', 'todayKey'),
+  fn('03-store.js', 'ensureToday'),
 ].join('\n');
 
 const ctx = vm.createContext({ console, Date, Math, String, Array, Set, Object, Map, JSON, settings: {}, imageBank: {} });
@@ -184,7 +193,8 @@ const {
   buildJSONQuestion, jsonHasKnowledge, jsonKnowledgeGroups, jsonKnowledgeGroupCount, buildJSONKP, buildJSONKPs,
   examSelfRatio, examSelfTierByRatio, qaFingerprint, qaCacheOf, qaChatSlice,
   paperKindOf, paperQuotaTotal, paperKindCounts, paperKindScoreDefault, paperWeight, paperWeightedOne, paperShuffleArr, paperPick, paperShuffleView,
-  paperPrintHtml
+  paperPrintHtml,
+  escapeHtml, jsStr, safeImageDataUrl, kpImageIds, projectImageIds, normalizeCurrentLevel, previousLevelOf, todayKey, ensureToday
 } = ctx;
 
 let passed = 0;
@@ -2169,6 +2179,72 @@ test('30000 上限按有效字数：3万字正文夹带换行/空白/加粗标�
   assert.ok(decorated.length > 30000, '原始长度应已超过 30000');
   assert.equal(countEffectiveChars(decorated), 30000);
   assert.equal(countEffectiveChars(decorated + '字'), 30001);
+});
+
+console.log('\n[25] 安全转义与等级兜底');
+
+test('escapeHtml 连引号一起转义，jsStr 生成可安全塞进 onclick 的字符串参数', () => {
+  assert.equal(escapeHtml('<b a="x" b=\'y\'>&</b>'), '&lt;b a=&quot;x&quot; b=&#39;y&#39;&gt;&amp;&lt;/b&gt;');
+  assert.equal(jsStr("a'b\"c"), '&quot;a&#39;b\\&quot;c&quot;');
+  assert.equal(jsStr('</button><img src=x onerror=alert(1)>'), '&quot;&lt;/button&gt;&lt;img src=x onerror=alert(1)&gt;&quot;');
+});
+
+test('图片 data URL 只接受常见位图 base64，伪造属性与 SVG 被拒绝', () => {
+  assert.equal(safeImageDataUrl('data:image/png;base64,AAAA'), 'data:image/png;base64,AAAA');
+  assert.equal(safeImageDataUrl('data:image/jpeg;base64,AAAA'), 'data:image/jpeg;base64,AAAA');
+  assert.equal(safeImageDataUrl('data:image/svg+xml,<svg onload=alert(1)>'), '');
+  assert.equal(safeImageDataUrl('data:image/png;base64,AAAA" onerror="x'), '');
+});
+
+test('当前等级没有题时回到实际存在的第一级，不直接判掌握', () => {
+  const kp = {
+    currentLevel: 'choice',
+    questions: {
+      choice: [],
+      fill_blank: [{ text: '填空', answer: '甲', needsAnswer: false }],
+      short_answer: []
+    }
+  };
+  assert.equal(normalizeCurrentLevel(kp), true);
+  assert.equal(kp.currentLevel, 'fill_blank');
+  const mastered = { currentLevel: 'mastered', questions: { choice: [], fill_blank: [], short_answer: [] } };
+  assert.equal(normalizeCurrentLevel(mastered), false);
+  assert.equal(mastered.currentLevel, 'mastered');
+});
+
+test('简答答错只退到实际存在的上一级，没有选择题就不会退回 choice', () => {
+  const q = { text: '题', answer: '答', needsAnswer: false };
+  const all = { questions: { choice: [q], fill_blank: [q], short_answer: [q] } };
+  assert.equal(previousLevelOf(all, 'short_answer'), 'fill_blank');
+  const noChoice = { questions: { choice: [], fill_blank: [q], short_answer: [q] } };
+  assert.equal(previousLevelOf(noChoice, 'short_answer'), 'fill_blank');
+  const onlyShort = { questions: { choice: [], fill_blank: [], short_answer: [q] } };
+  assert.equal(previousLevelOf(onlyShort, 'short_answer'), null);
+});
+
+test('选项不是数组时被质检拦下，不会抛异常中断整份导入', () => {
+  const r = normalizeQuestionItem({ type: '单选', body: ['题干'], options: '坏数据', answer: 'A' }, 0);
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /没有选项/);
+});
+
+test('抽题去重按题目对象，重复 id 的两道不同题不会被吞掉', () => {
+  const q1 = { id: 'dup', type: 'choice', options: ['甲', '乙'], answer: '甲' };
+  const q2 = { id: 'dup', type: 'choice', options: ['丙', '丁'], answer: '丙' };
+  const items = paperPick([
+    { kpId: 'k', type: 'choice', q: q1 },
+    { kpId: 'k', type: 'choice', q: q2 }
+  ], { count: 2, weight: 'flat' }, () => 0.5);
+  assert.equal(items.length, 2);
+});
+
+test('跨天后今日计数归零，累计正确率字段不动', () => {
+  const p = { stats: { today: '旧日期', count: 5, correct: 3, attempts: 4 } };
+  ensureToday(p);
+  assert.equal(p.stats.today, todayKey());
+  assert.equal(p.stats.count, 0);
+  assert.equal(p.stats.correct, 3);
+  assert.equal(p.stats.attempts, 4);
 });
 
 console.log(`\n${passed} 项通过${process.exitCode ? '，存在失败' : '，全部通过'}\n`);

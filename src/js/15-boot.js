@@ -89,6 +89,10 @@ function init() {
     (project.kps || []).forEach(kp => {
       if (!kp.currentLevel || kp.currentLevel === 'choice') { /* fine */ }
       if (!kp.questions) kp.questions = { choice: [], fill_blank: [], short_answer: [] };
+      if (!Array.isArray(kp.tags)) kp.tags = kp.tags ? [String(kp.tags)] : [];
+      ['choice', 'fill_blank', 'short_answer'].forEach(t => {
+        if (!Array.isArray(kp.questions[t])) kp.questions[t] = [];
+      });
       // 老数据迁移：之前导入的题目（AI 抽取的 imported、手动导入的标签）没有 drill 标记，补上并归到练习模式
       if (kp.drill === undefined && (kp.imported || (kp.tags || []).indexOf('手动导入') >= 0)) kp.drill = true;
       if (kp.drill) {
@@ -137,7 +141,7 @@ function init() {
       });
     });
     // Ensure project has all required fields
-    if (!project.stats) project.stats = { today: todayStr, count: 0, correct: 0, attempts: 0 };
+    if (!project.stats) project.stats = { today: todayKey(), count: 0, correct: 0, attempts: 0 };
     if (!project.coolingPool) project.coolingPool = [];
     if (project.lastKilled === undefined) project.lastKilled = null;
     if (project._celebrated === undefined) project._celebrated = false;
@@ -175,15 +179,14 @@ async function boot() {
 
   // Reset today stats if new day (all projects)
   (data.projects || []).forEach(p => {
-    if (!p.stats) p.stats = { today: '', count: 0, correct: 0, attempts: 0 };
-    if (p.stats.today !== todayStr) { p.stats.today = todayStr; p.stats.count = 0; }
+    ensureToday(p);
     if (!p.coolingPool) p.coolingPool = [];
     if (p.lastKilled === undefined) p.lastKilled = null;
     if (p._celebrated === undefined) p._celebrated = false;
   });
 
   if (!data.projects || data.projects.length === 0) {
-    data.projects = [{ id: uid(), name: '默认项目', kps: [], stats: { today: todayStr, count: 0, correct: 0, attempts: 0 }, coolingPool: [], lastKilled: null, _celebrated: false, activeBatch: 1, reviewMode: false, reviewIntervalDays: 2 }];
+    data.projects = [{ id: uid(), name: '默认项目', kps: [], stats: { today: todayKey(), count: 0, correct: 0, attempts: 0 }, coolingPool: [], lastKilled: null, _celebrated: false, activeBatch: 1, reviewMode: false, reviewIntervalDays: 2 }];
     data.activeProjectId = data.projects[0].id;
   }
 
