@@ -200,6 +200,17 @@ function selectNextQuestion() {
   return { kp: fallback.kp, question: fallback.question };
 }
 
+// 到期复习没通过：间隔减半、难度系数下调，任何当前题型都适用
+function failReviewDue(kp, project) {
+  if (!kp || !kp._reviewDue) return false;
+  const baseDays = Math.max(1, (project && project.reviewIntervalDays) || DEFAULT_REVIEW_DAYS);
+  kp.reviewEase = Math.max(1.3, (kp.reviewEase || 1.8) - 0.2);
+  kp.reviewInterval = Math.max(1, Math.round((kp.reviewInterval || baseDays) / 2));
+  kp._reviewDue = false;
+  kp._reviewMode = false;
+  return true;
+}
+
 // tier：判分档位 'full' 全对 / 'partial' 部分对（多选漏选、共用选项题部分小题对）/ 'wrong' 全错
 // 熟练度映射：全对 → 连对 +1、权重下调（少出现）；部分对 → 连对不动、权重小幅上调（比全对多出现、比全错少）；
 // 全错 → 连对清零、权重大幅上调（最常出现），简答阶段还会降级
@@ -268,19 +279,13 @@ function processAnswer(isCorrect, isForgot, tier) {
     // 之前答对过又答错，说明记忆消退，额外加少量惩罚
     if (kp._wasCorrectBefore) penalty += 20;
     kp.weight = Math.min(500, (kp.weight || 100) + penalty);
+    // 到期复习没通过：所有题型统一减半间隔、下调难度系数
+    failReviewDue(kp, proj());
     // 简答题答错：降级回上一级有题的阶段；如果前面没有阶段，就留在当前级
     if (kp.currentLevel === 'short_answer') {
       kp._peakLevel = 'short_answer';
       const demoteTo = previousLevelOf(kp, 'short_answer');
       if (demoteTo) kp.currentLevel = demoteTo;
-      // 到期复习没通过：间隔减半、难度系数下调，再从选择题巩固
-      if (kp._reviewDue) {
-        const baseDays = Math.max(1, proj().reviewIntervalDays || DEFAULT_REVIEW_DAYS);
-        kp.reviewEase = Math.max(1.3, (kp.reviewEase || 1.8) - 0.2);
-        kp.reviewInterval = Math.max(1, Math.round((kp.reviewInterval || baseDays) / 2));
-        kp._reviewDue = false;
-        kp._reviewMode = false;
-      }
       // 重置所有级别的 streak
       ['choice','fill_blank','short_answer'].forEach(lvl => {
         (kp.questions[lvl] || []).forEach(qq => { qq.streak = 0; });

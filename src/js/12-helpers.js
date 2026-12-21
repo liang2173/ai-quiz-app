@@ -95,9 +95,9 @@ function renderStats() {
   const p = proj();
   if (!p) return;
   const today = p.stats.today === todayKey() ? p.stats.count : 0;
-  const total = p.stats.count || 0;
   const correct = p.stats.correct || 0;
   const attempts = p.stats.attempts || 0;
+  const total = attempts;
   const acc = attempts > 0 ? Math.round((correct / attempts) * 100) : 0;
   const mastered = p.kps.filter(k => !k.hidden && k.currentLevel === 'mastered').length;
   const totalActive = p.kps.filter(k => !k.hidden).length;

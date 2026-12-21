@@ -59,6 +59,7 @@ const src = [
   fn('04-engine.js', 'getLevelOrder'),
   fn('04-engine.js', 'normalizeCurrentLevel'),
   fn('04-engine.js', 'previousLevelOf'),
+  fn('04-engine.js', 'failReviewDue'),
   fn('13-extract.js', 'normalizeForMatch'),
   fn('13-extract.js', 'stripLineDecor'),
   fn('13-extract.js', 'scanQuestionHeads'),
@@ -209,7 +210,7 @@ const {
   paperKindOf, paperKindsInPool, paperQuotaTotal, paperKindCounts, paperKindScoreDefault, paperDefaultPlan,
   paperWeight, paperWeightedOne, paperShuffleArr, paperPick, paperShuffleView,
   paperPrintHtml,
-  escapeHtml, jsStr, safeImageDataUrl, kpImageIds, projectImageIds, normalizeCurrentLevel, previousLevelOf, todayKey, ensureToday,
+  escapeHtml, jsStr, safeImageDataUrl, kpImageIds, projectImageIds, normalizeCurrentLevel, previousLevelOf, failReviewDue, todayKey, ensureToday,
   normalizeKpDrill
 } = ctx;
 
@@ -1909,14 +1910,39 @@ test('默认配额按题型类别分 100 分，单选 2 分、判断 1 分、其
   assert.ok(plan.quotas['short'] >= 1 && plan.quotas['short:名词解释'] >= 1, '两种主观题都应分到题');
   const onlyJudge = paperDefaultPlan(['judge']);
   assert.equal(onlyJudge.scores.judge, 1);
-  assert.equal(onlyJudge.quotas.judge, 40);
+  assert.equal(onlyJudge.quotas.judge, 100);
   const noFill = paperDefaultPlan(['single', 'multi', 'short']);
   assert.equal(noFill.quotas.fill, undefined);
+  assert.equal(noFill.quotas.single * noFill.scores.single + noFill.quotas.multi * noFill.scores.multi + noFill.quotas.short * noFill.scores.short, 100);
   const noSingle = paperDefaultPlan(['multi', 'short']);
   assert.equal(noSingle.scores.multi, 4);
   assert.equal(noSingle.scores.short, 10);
   const multiTotal = noSingle.quotas.multi * noSingle.scores.multi + noSingle.quotas.short * noSingle.scores.short;
   assert.equal(multiTotal, 100);
+  const threeFams = paperDefaultPlan(['single', 'fill', 'short']);
+  assert.equal(threeFams.quotas.single * threeFams.scores.single + threeFams.quotas.fill * threeFams.scores.fill + threeFams.quotas.short * threeFams.scores.short, 100);
+});
+
+test('默认配额会覆盖全部主观题型并凑满 100 分', () => {
+  const kinds = ['single', 'judge', 'multi', 'fill', 'short', 'short:名词解释', 'short:论述', 'short:案例分析'];
+  const plan = paperDefaultPlan(kinds);
+  kinds.forEach(k => assert.ok(plan.quotas[k] >= 1, k + ' 应至少分到 1 题'));
+  const total = kinds.reduce((s, k) => s + plan.quotas[k] * plan.scores[k], 0);
+  assert.equal(total, 100);
+});
+
+test('默认配额优先沿用原题库统一分值，并仍凑满 100 分', () => {
+  const pool = [
+    { kpId: 'k', type: 'choice', q: { id: 's1', type: 'choice', options: ['甲', '乙'], answer: '甲', score: 3 } },
+    { kpId: 'k', type: 'fill_blank', q: { id: 'f1', type: 'fill_blank', text: '填', answer: 'x', score: 4 } },
+    { kpId: 'k', type: 'short_answer', q: { id: 'a1', type: 'short_answer', text: '简', answer: 'y', score: 8 } }
+  ];
+  const plan = paperDefaultPlan(['single', 'fill', 'short'], pool);
+  assert.equal(plan.scores.single, 3);
+  assert.equal(plan.scores.fill, 4);
+  assert.equal(plan.scores.short, 8);
+  assert.equal(plan.quotas.single * 3 + plan.quotas.fill * 4 + plan.quotas.short * 8, 100);
+  assert.ok(plan.quotas.single >= 1 && plan.quotas.fill >= 1 && plan.quotas.short >= 1);
 });
 
 test('抽题：题量够就刚好抽满，且不重复', () => {
@@ -2313,6 +2339,18 @@ test('简答答错只退到实际存在的上一级，没有选择题就不会�
   assert.equal(previousLevelOf(noChoice, 'short_answer'), 'fill_blank');
   const onlyShort = { questions: { choice: [], fill_blank: [], short_answer: [q] } };
   assert.equal(previousLevelOf(onlyShort, 'short_answer'), null);
+});
+
+test('到期复习失败处理不依赖当前题型，间隔减半并清掉复习标记', () => {
+  const kp = { _reviewDue: true, _reviewMode: true, reviewInterval: 8, reviewEase: 1.8 };
+  assert.equal(failReviewDue(kp, { reviewIntervalDays: 2 }), true);
+  assert.equal(kp.reviewInterval, 4);
+  assert.ok(Math.abs(kp.reviewEase - 1.6) < 1e-9);
+  assert.equal(kp._reviewDue, false);
+  assert.equal(kp._reviewMode, false);
+  const normal = { _reviewDue: false, reviewInterval: 8, reviewEase: 1.8 };
+  assert.equal(failReviewDue(normal, { reviewIntervalDays: 2 }), false);
+  assert.equal(normal.reviewInterval, 8);
 });
 
 test('选项不是数组时被质检拦下，不会抛异常中断整份导入', () => {

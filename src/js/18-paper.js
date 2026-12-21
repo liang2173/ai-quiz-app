@@ -129,42 +129,71 @@ function paperKindScoreDefault(pool, kind) {
   return paperKindDefaultScore(kind);
 }
 
-// 按题池里实际有题的类别分配默认满分（合计 100 分），题量尽量整除
-function paperDefaultPlan(kinds) {
-  const avail = Array.from(new Set(kinds || []));
-  const hasFam = f => avail.some(k => paperKindFamily(k) === f);
-  const fams = ['objective', 'multi', 'fill', 'subjective'].filter(hasFam);
-  const points = {};
-  fams.forEach(f => { points[f] = PAPER_FAMILY_POINTS[f]; });
-  // 只有多选和主观题时，按 60/40 分配
-  if (fams.length === 2 && fams.indexOf('multi') >= 0 && fams.indexOf('subjective') >= 0) {
-    points.multi = 60;
-    points.subjective = 40;
-  }
-  const quotas = {}, scores = {};
+// 按题池里实际出现的题型分配默认满分 100 分：缺类时按类别权重归一化；
+// 题面自带统一分值时沿用原分值，否则按类别常规分；尽量给每种可用题型至少 1 题
+function paperDefaultPlan(kinds, pool) {
+  const avail = Array.from(new Set(kinds || [])).sort(paperKindCompare);
+  if (!avail.length) return { quotas: {}, scores: {} };
+  const fams = ['objective', 'multi', 'fill', 'subjective'].filter(f =>
+    avail.some(k => paperKindFamily(k) === f)
+  );
+  const weightSum = fams.reduce((s, f) => s + (PAPER_FAMILY_POINTS[f] || 0), 0);
+  const quotas = {}, scores = {}, targets = {};
   fams.forEach(f => {
-    const list = avail.filter(k => paperKindFamily(k) === f).sort(paperKindCompare);
-    const total = points[f];
-    let baseScore;
-    if (f === 'objective') {
-      // 有单选时，单选 2 分、判断等其他考点 1 分；只有判断时每道 1 分
-      baseScore = (list.indexOf('single') >= 0 && total >= list.length + 1) ? 2 : 1;
-    } else {
-      baseScore = PAPER_FAMILY_SCORE[f];
-    }
+    const list = avail.filter(k => paperKindFamily(k) === f);
+    const famPoints = weightSum > 0 ? (100 * (PAPER_FAMILY_POINTS[f] || 0) / weightSum) : (100 / fams.length);
     list.forEach(k => {
-      scores[k] = (f === 'objective' && k !== 'single') ? 1 : baseScore;
-      quotas[k] = Math.floor(total / scores[k] / list.length);
+      const sc = paperKindScoreDefault(pool, k);
+      scores[k] = sc;
+      targets[k] = famPoints / list.length;
+      quotas[k] = Math.max(1, Math.round(targets[k] / sc));
     });
-    let left = total - list.reduce((s, k) => s + quotas[k] * scores[k], 0);
-    while (left > 0) {
-      let added = false;
-      list.forEach(k => {
-        if (left >= scores[k]) { quotas[k]++; left -= scores[k]; added = true; }
-      });
-      if (!added) break;
-    }
   });
+  // 在保持每题分值不变的前提下，把默认题量调到总分 100；
+  // 若按目标比例取整后的尾差无法直接凑平，就用动态规划找最贴近目标题量的 100 分解
+  const goal = 10000;
+  const sc = {};
+  avail.forEach(k => { sc[k] = Math.max(1, Math.round(scores[k] * 100)); });
+  const cur = avail.reduce((s, k) => s + quotas[k] * sc[k], 0);
+  if (cur !== goal) {
+    const baseMin = avail.reduce((s, k) => s + sc[k], 0);
+    if (baseMin > goal) {
+      // 每种至少 1 题就已经超过 100 分（原题分值过高），只能如实按最少题量显示
+      avail.forEach(k => { quotas[k] = 1; });
+    } else {
+      const maxQ = {};
+      avail.forEach(k => {
+        maxQ[k] = Math.max(1, Math.floor((goal - (baseMin - sc[k])) / sc[k]));
+      });
+      let dp = new Array(goal + 1).fill(Infinity);
+      dp[0] = 0;
+      const choices = avail.map(() => new Int32Array(goal + 1));
+      avail.forEach((k, idx) => {
+        const ndp = new Array(goal + 1).fill(Infinity);
+        const ch = choices[idx];
+        for (let v = 0; v <= goal; v++) {
+          if (dp[v] === Infinity) continue;
+          const lim = Math.min(maxQ[k], Math.floor((goal - v) / sc[k]));
+          for (let q = 1; q <= lim; q++) {
+            const nv = v + q * sc[k];
+            const cost = dp[v] + Math.abs(q - quotas[k]);
+            if (cost < ndp[nv]) { ndp[nv] = cost; ch[nv] = q; }
+          }
+        }
+        dp = ndp;
+      });
+      let bestV = goal;
+      while (bestV > 0 && dp[bestV] === Infinity) bestV--;
+      if (dp[bestV] < Infinity) {
+        let v = bestV;
+        for (let idx = avail.length - 1; idx >= 0; idx--) {
+          const k = avail[idx], q = choices[idx][v];
+          quotas[k] = q;
+          v -= q * sc[k];
+        }
+      }
+    }
+  }
   return { quotas, scores };
 }
 
@@ -481,7 +510,7 @@ function paperPanelSyncKinds(resetDefaults) {
   const pool = paperPool(Array.from(selSet));
   const counts = paperKindCounts(pool);
   const kinds = paperPanelKinds.filter(k => (counts[k] || 0) > 0);
-  const plan = paperDefaultPlan(kinds);
+  const plan = paperDefaultPlan(kinds, pool);
   const selCount = document.getElementById('paperSelCount');
   if (selCount) selCount.textContent = selSet.size + ' / ' + scopes.length;
   const poolTotal = document.getElementById('paperPoolTotal');
@@ -510,7 +539,7 @@ function paperPanelSyncKinds(resetDefaults) {
         const dq = Math.min(avail, plan.quotas[key] || 0);
         onEl.checked = dq > 0;
         qEl.value = dq;
-        sEl.value = plan.scores[key] || paperKindDefaultScore(key);
+        sEl.value = plan.scores[key] || paperKindScoreDefault(pool, key);
       } else {
         let qv = Math.max(0, parseInt(qEl.value, 10) || 0);
         if (qv > avail) qv = avail;
@@ -593,7 +622,7 @@ function renderPaperPanel() {
           <input type="number" id="paperCount" min="1" max="200" value="${Math.min(20, totalPool || 20)}"> 题（不区分题型）
         </div>
         <div id="paperQuotaBox" class="paper-quota-box">
-          <div class="paper-quota-head-note">勾选参与组卷的题型，并设置各题型题量与每题分值；按题池中实际出现的题型列出，默认按类别分配满分 100 分。</div>
+          <div class="paper-quota-head-note">勾选参与组卷的题型，并设置各题型题量与每题分值；按题池中实际出现的题型列出，默认按类别权重凑满 100 分，并优先沿用题库统一分值。</div>
           ${quotaInputs}
           <div class="paper-quota-total" id="paperQuotaTotal"></div>
         </div>
