@@ -2,7 +2,7 @@
 
 基于大语言模型的智能记忆刷题工具。上传知识点文档，AI 自动生成多层级题目，结合间隔重复算法实现科学记忆。
 
-> 🤖 **把仓库链接丢给 AI Agent 就能出题**：豆包、Codex、Claude 等 Agent 读到本仓库后会按 [SKILL.md](./SKILL.md) 与 [AGENTS.md](./AGENTS.md) 的规范，把你的课堂录音/转写稿、带划记的 PDF 教材、讲义、作业、往年题整理成带出处的考点清单和可导入的标准题库 JSON，不用自己填 API Key。在线版：https://liang2173.github.io/ctxt/
+> 🤖 **把仓库链接丢给 AI Agent 就能出题**：豆包、Codex、Claude 等 Agent 读到本仓库后会按 [SKILL.md](./SKILL.md) 与 [AGENTS.md](./AGENTS.md) 的规范，把你的课堂录音/转写稿、带划记的 PDF 教材、讲义、作业、往年题整理成带出处的考点清单和可导入的标准题库 JSON，不用自己填 API Key。在线版：https://liang2173.github.io/ai-quiz-app/
 
 ## ✨ 核心功能
 
@@ -30,7 +30,7 @@
 
 ## 🚀 快速开始
 
-1. 下载 `index.html`或者访问 https://liang2173.github.io/ctxt/
+1. 下载 `index.html`或者访问 https://liang2173.github.io/ai-quiz-app/
 2. 用浏览器打开（Chrome/Edge 推荐）
 3. 进入「设置」页，填入 API Key（默认填 [DeepSeek 官方](https://platform.deepseek.com/) Key；也可在「接口地址」里选 OpenAI、智谱 GLM 或阿里云百炼，Key 要和地址配套）
 4. 切换到「题库」页，上传知识点文档或粘贴文本
@@ -110,7 +110,7 @@
 
 不想在程序里填 API Key，可以让任意 AI Agent 代劳：
 
-1. 「导入」页的「导入题库 JSON」区块里有「📋 复制 AI 出题提示词」按钮，复制后连同资料（课堂录音/转写稿、带划记批注的 PDF 教材、讲义、作业、往年题）一起发给豆包、Codex、Claude 等 Agent；也可以直接把仓库链接 https://github.com/liang2173/ctxt 丢给 Agent，它会读根目录的 [SKILL.md](./SKILL.md) 和 [AGENTS.md](./AGENTS.md)
+1. 「导入」页的「导入题库 JSON」区块里有「📋 复制 AI 出题提示词」按钮，复制后连同资料（课堂录音/转写稿、带划记批注的 PDF 教材、讲义、作业、往年题）一起发给豆包、Codex、Claude 等 Agent；也可以直接把仓库链接 https://github.com/liang2173/ai-quiz-app 丢给 Agent，它会读根目录的 [SKILL.md](./SKILL.md) 和 [AGENTS.md](./AGENTS.md)
 2. Agent 会先列一份带出处的考点清单（章节/页码/原文句或录音时间点、依据、建议题型），没把握的标「待核对」让你删改，确认后再输出标准 JSON
 3. 把 JSON 存成 `.json` 文件，回到「导入题库 JSON」选文件：有 `knowledge` 出处时点「按知识点导入刷题」，同一考点会按 选择→填空→简答 晋级；想整份原题模拟考则点「作为整份练习组导入」。完整字段规范与各题型示例都在 [AGENTS.md](./AGENTS.md)
 

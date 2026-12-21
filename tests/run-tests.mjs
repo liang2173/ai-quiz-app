@@ -2173,9 +2173,9 @@ console.log('\n[22] 给 AI Agent 的出题提示词');
 
 test('提示词带上 SKILL.md/AGENTS.md 地址、先清单后出题与不编答案红线', () => {
   const t = agentPromptText();
-  assert.ok(t.includes('https://raw.githubusercontent.com/liang2173/ctxt/master/SKILL.md'));
-  assert.ok(t.includes('https://raw.githubusercontent.com/liang2173/ctxt/master/AGENTS.md'));
-  assert.ok(t.includes('https://liang2173.github.io/ctxt/'));
+  assert.ok(t.includes('https://raw.githubusercontent.com/liang2173/ai-quiz-app/master/SKILL.md'));
+  assert.ok(t.includes('https://raw.githubusercontent.com/liang2173/ai-quiz-app/master/AGENTS.md'));
+  assert.ok(t.includes('https://liang2173.github.io/ai-quiz-app/'));
   assert.ok(t.includes('考点清单'));
   assert.ok(t.includes('绝不编答案'));
   assert.ok(t.includes('导入题库 JSON'));
