@@ -780,10 +780,14 @@ function collectProjectImages(p) {
   });
   return out;
 }
+// 旧版完整备份没有 images 字段；此时覆盖恢复不清空本机图片库
+function hasBackupImageMap(backup) {
+  return !!backup && !!backup.images && typeof backup.images === 'object' && !Array.isArray(backup.images);
+}
 // 导入备份里的图片：replace=true 用于覆盖恢复，false 只补本机没有的图片
 function loadImagesFrom(obj, replace) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return 0;
   if (replace) imageBank = {};
-  if (!obj || typeof obj !== 'object') return 0;
   let added = 0;
   Object.keys(obj).forEach(k => {
     if (k === '__proto__' || k === 'constructor' || k === 'prototype') return;
@@ -1098,11 +1102,13 @@ function importData(event) {
           toast('已合并：更新 ' + r.updatedKPs + ' 条进度，新增 ' + r.addedKPs + ' 条知识点', 'success');
           return;
         }
-        if (confirm('是否改为「覆盖恢复」？\n\n"确定" = 用备份替换本机全部数据（会丢弃本机现有进度）\n"取消" = 不导入')) {
+        if (confirm('是否改为「覆盖恢复」？\n\n"确定" = 用备份替换本机全部数据（会丢弃本机现有进度；旧版备份不含图片时保留本机图片库）\n"取消" = 不导入')) {
           data.projects = imported.projects;
           data.activeProjectId = imported.activeProjectId || imported.projects[0].id;
-          loadImagesFrom(imported.images, true);
-          saveImageBank();
+          if (hasBackupImageMap(imported)) {
+            loadImagesFrom(imported.images, true);
+            saveImageBank();
+          }
           data.currentKP = null; data.currentQuestion = null;
           saveData(data);
           renderBank(); renderStudy(); updateTopBar();

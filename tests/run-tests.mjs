@@ -39,6 +39,8 @@ const src = [
   fn('05-ai-generator.js', 'normOptionText'),
   fn('05-ai-generator.js', 'dedupeBy'),
   fn('05-ai-generator.js', 'validateAndRepair'),
+  fn('10-import-export.js', 'loadImagesFrom'),
+  fn('10-import-export.js', 'hasBackupImageMap'),
   fn('10-import-export.js', 'splitIntoChunks'),
   fn('10-import-export.js', 'mergeProgressItem'),
   fn('10-import-export.js', 'countEffectiveChars'),
@@ -211,6 +213,7 @@ const {
   paperWeight, paperWeightedOne, paperShuffleArr, paperPick, paperShuffleView,
   paperPrintHtml,
   escapeHtml, jsStr, safeImageDataUrl, kpImageIds, projectImageIds, normalizeCurrentLevel, previousLevelOf, failReviewDue, todayKey, ensureToday,
+  loadImagesFrom, hasBackupImageMap,
   normalizeKpDrill
 } = ctx;
 
@@ -2376,6 +2379,25 @@ test('跨天后今日计数归零，累计正确率字段不动', () => {
   assert.equal(p.stats.count, 0);
   assert.equal(p.stats.correct, 3);
   assert.equal(p.stats.attempts, 4);
+});
+
+test('旧版完整备份覆盖恢复时不会清空本机图片库', () => {
+  ctx.imageBank = { old: { dataUrl: 'data:image/png;base64,AAAA', name: '旧图' } };
+  const legacy = { type: 'full_backup', projects: [], activeProjectId: 'p1' };
+  assert.equal(hasBackupImageMap(legacy), false);
+  assert.equal(hasBackupImageMap({ ...legacy, images: null }), false);
+  assert.equal(hasBackupImageMap({ ...legacy, images: [] }), false);
+  assert.equal(loadImagesFrom(legacy.images, true), 0);
+  assert.deepEqual(Object.keys(ctx.imageBank), ['old']);
+});
+test('带 images 字段的新版完整备份覆盖恢复按备份替换图片库（含空对象）', () => {
+  ctx.imageBank = { old: { dataUrl: 'data:image/png;base64,AAAA', name: '旧图' } };
+  assert.equal(hasBackupImageMap({ images: {} }), true);
+  assert.equal(loadImagesFrom({}, true), 0);
+  assert.deepEqual(Object.keys(ctx.imageBank), []);
+  ctx.imageBank = { old: { dataUrl: 'data:image/png;base64,AAAA', name: '旧图' } };
+  assert.equal(loadImagesFrom({ fresh: { dataUrl: 'data:image/png;base64,BBBB', name: '新图' } }, true), 1);
+  assert.deepEqual(Object.keys(ctx.imageBank), ['fresh']);
 });
 
 console.log(`\n${passed} 项通过${process.exitCode ? '，存在失败' : '，全部通过'}\n`);

@@ -143,6 +143,7 @@ Model names change over time — if you get a "model not found" error, copy the 
 - Single upload recommended up to ~65 items (auto-chunked for larger sets)
 - Image-based PDFs (e.g., PPT exports, scans) cannot be processed
 - Clearing browser data will delete local data — keep your backup files
+- New full backups include the image bank; legacy full backups without an `images` field preserve the local image bank when overwritten instead of clearing it
 
 ## 📄 License
 
