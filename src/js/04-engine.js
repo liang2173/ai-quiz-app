@@ -347,7 +347,7 @@ function questionTypeLabel(type, q) {
   if (type === 'choice' && isSharedGroup(q)) return '共用选项题';
   if (type === 'choice' && q && isMultiQuestion(q)) return '多选题';
   if (type === 'short_answer' && q && q.originType) return q.originType;
-  const m = { choice: '选择题', fill_blank: '填空题', short_answer: '简答题' };
+  const m = { choice: '单选题', fill_blank: '填空题', short_answer: '简答题' };
   return m[type] || type;
 }
 

@@ -701,6 +701,23 @@ function deleteProject(id) {
 
 function switchProject(id) {
   if (data.activeProjectId === id) return;
+  if (typeof examIsActive === 'function' && examIsActive()) {
+    const inPaper = typeof examActiveHasPaper === 'function' && examActiveHasPaper();
+    const msg = inPaper
+      ? '当前随机卷还没交卷。切换项目会先暂存本卷草稿并退出考试，是否继续？'
+      : '当前模拟考试还没交卷。切换项目会退出本次考试，作答不会保留，是否继续？';
+    if (!confirm(msg)) {
+      const sel = document.getElementById('projectSelect');
+      if (sel) sel.value = data.activeProjectId;
+      return;
+    }
+    exitExam();
+  }
+  const drillView = document.getElementById('view-drill');
+  const onDrill = !!(drillView && drillView.style.display !== 'none');
+  if (onDrill && typeof drillState !== 'undefined' && drillState && typeof drillHasProgress === 'function' && drillHasProgress(drillState)) {
+    drillSaveProgress();   // 先存回旧项目，再切换
+  }
   data.activeProjectId = id;
   data.currentKP = null;
   data.currentQuestion = null;
@@ -709,6 +726,16 @@ function switchProject(id) {
   renderBank();
   renderStudy();
   updateTopBar();
+  // 练习页不跟着项目切换重新渲染，会残留上一个项目的题目或考试界面
+  if (onDrill) {
+    document.getElementById('drillCard').style.display = 'none';
+    document.getElementById('drillDone').style.display = 'none';
+    document.getElementById('examCard').style.display = 'none';
+    document.getElementById('examResult').style.display = 'none';
+    document.getElementById('drillListCard').style.display = '';
+    if (typeof drillState !== 'undefined') drillState = null;
+    renderDrillList();
+  }
   const p = proj();
   toast(`已切换到"${p.name}"`, 'info');
 }

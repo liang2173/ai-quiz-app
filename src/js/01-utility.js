@@ -9,6 +9,10 @@ function escapeHtml(s) {
 function jsStr(v) {
   return escapeHtml(JSON.stringify(String(v == null ? '' : v)));
 }
+// 去掉题干开头遗留的题型标注，如「【单选题】」；只处理常见题型名，不动【材料】等前缀
+function stripQuestionTypePrefix(text) {
+  return String(text || '').replace(/^\s*[【［\[（(]\s*(?:单项选择题?|单项选择?|单选题?|多项选择题?|多项选择?|多选题?|选择题|不定项选择题?|判断题?|填空题?|简答题?|论述题?|计算题?|案例分析题?|名词解释)(?:\s*[,，;；][^】］\]）)]*)?\s*[】］\]）)]\s*/, '');
+}
 // 图片只接受常见位图的 base64 data URL，避免 SVG / 伪造属性混进 <img>
 function safeImageDataUrl(v) {
   const s = String(v == null ? '' : v).trim();

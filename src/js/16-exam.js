@@ -26,7 +26,7 @@ function questionImagesHtml(q, kp) {
 // 主观题：材料（lead）+ 小问。整题仍算一道，题数不变；图片插在材料之后、小问之前
 function stemPartsHtml(q, imagesHtml) {
   let h = '';
-  if (q.lead) h += `<div class="question-text subq-lead">${escapeHtml(q.lead)}</div>`;
+  if (q.lead) h += `<div class="question-text subq-lead">${escapeHtml(stripQuestionTypePrefix(q.lead))}</div>`;
   if (imagesHtml) h += imagesHtml;
   h += '<div class="subq-list">' + (q.parts || []).map(p => `
     <div class="subq-item"><span class="subq-no">${escapeHtml(p.no)}</span><span class="subq-text">${escapeHtml(p.text)}</span></div>`).join('') + '</div>';
@@ -53,7 +53,8 @@ function questionBodyHtml(q, o) {
   const oninput = exam ? ' oninput="examSaveInput()"' : '';
   const submitLabel = opt.submitLabel || '提交';
 
-  let html = `<div class="question-type-badge ${badgeClass(q.type, q)}" style="display:inline-block;margin-bottom:8px;">${escapeHtml(typeLabel)}</div>`;
+  const badgeLabel = typeLabel + (exam ? ' · 本题 ' + fmtScore(examFullScore(q)) + ' 分' : '');
+  let html = `<div class="question-type-badge ${badgeClass(q.type, q)}" style="display:inline-block;margin-bottom:8px;">${escapeHtml(badgeLabel)}</div>`;
   if (shared) {
     html += `<div><span class="shared-note">🔗 共用选项题 · 共 ${q.subs.length} 小题（整组算一道题）</span></div>`;
   } else if (q.shared) {
@@ -62,16 +63,13 @@ function questionBodyHtml(q, o) {
     if (q.shared.groupSize) parts.push('共 ' + q.shared.groupSize + ' 小题');
     html += `<div><span class="shared-note">${escapeHtml(parts.join(' · '))}</span></div>`;
   }
-  if (q.num) html += `<div style="font-size:.75rem;color:var(--text-muted);margin-bottom:4px;">原题号 ${escapeHtml(q.num)}</div>`;
-  if (exam && q.originType && q.originType !== typeLabel) {
-    html += `<div style="font-size:.75rem;color:var(--text-muted);margin-bottom:4px;">原题型 ${escapeHtml(q.originType)}</div>`;
-  }
+  if (!exam && q.num) html += `<div style="font-size:.75rem;color:var(--text-muted);margin-bottom:4px;">原题号 ${escapeHtml(q.num)}</div>`;
   const parts = (q.type === 'short_answer' && q.parts && q.parts.length) ? q.parts : null;
   if (parts) {
     html += `<div style="font-size:.75rem;color:var(--text-muted);margin-bottom:6px;">共 ${parts.length} 问（整题算一道题）</div>`;
     html += stemPartsHtml(q, questionImagesHtml(q, opt.kp));
   } else {
-    html += `<div class="question-text">${escapeHtml(q.text)}</div>`;
+    html += `<div class="question-text">${escapeHtml(stripQuestionTypePrefix(q.text))}</div>`;
     html += questionImagesHtml(q, opt.kp);
   }
 
@@ -899,6 +897,9 @@ function examIsActive() {
   return !!(examState && !examState.submitted && !examState.result
     && Array.isArray(examState.list) && examState.list.length > 0);
 }
+function examActiveHasPaper() {
+  return !!(examState && !examState.submitted && examState.paper);
+}
 
 function startExam(kpId) {
   const kp = proj().kps.find(k => k.id === kpId);
@@ -952,6 +953,7 @@ function exitExam() {
   document.getElementById('drillListCard').style.display = '';
   renderDrillList();
   renderPaperHist();
+  if (typeof updateTopBar === 'function') updateTopBar();
   if (st && st.paper && !st.submitted) toast('已保存随机卷草稿，可在列表里继续作答', 'info');
 }
 
@@ -976,10 +978,53 @@ function examTick() {
   if (!st || st.submitted) return;
   const el = document.getElementById('examTimer');
   if (el) el.textContent = examTimerText();
+  const topEl = document.getElementById('examTopTimer');
+  if (topEl) topEl.textContent = examTimerText();
   if (st.limitMs > 0 && Date.now() - st.startedAt >= st.limitMs) {
     toast('时间到，自动交卷', 'info');
     examSubmit(true);
   }
+}
+
+function examClockText(ts) {
+  const d = new Date(ts);
+  const pad = n => String(n).padStart(2, '0');
+  return pad(d.getHours()) + ':' + pad(d.getMinutes());
+}
+function examTopBarInfo() {
+  if (!examState || examState.submitted || !Array.isArray(examState.list) || !examState.list.length) return null;
+  const total = examState.list.length;
+  const answered = examState.list.filter(x => !examAnswerEmpty(examState.answers[x.q.id], x.q)).length;
+  const cur = examState.list[examState.idx] || examState.list[0];
+  const full = examState.list.reduce((s, x) => s + examFullScore(x.view || x.q), 0);
+  return {
+    idx: Math.min(total, (examState.idx || 0) + 1),
+    total,
+    answered,
+    full,
+    curScore: examFullScore(cur.view || cur.q),
+    timer: examTimerText(),
+    paper: !!examState.paper
+  };
+}
+function renderExamTopBar() {
+  const info = examTopBarInfo();
+  if (!info) return false;
+  const setText = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+  setText('progressText', '已答 ' + info.answered + '/' + info.total);
+  const fill = document.getElementById('progressFill');
+  if (fill) fill.style.width = (info.total ? info.answered / info.total * 100 : 0) + '%';
+  const la = document.getElementById('lastActive');
+  if (la) {
+    la.style.display = '';
+    la.innerHTML = (info.paper ? '本卷' : '模拟考试') + ' · 满分 ' + escapeHtml(fmtScore(info.full)) +
+      ' 分 · ⏱ <span id="examTopTimer">' + escapeHtml(info.timer) + '</span>';
+  }
+  setText('todayCount', info.idx + '/' + info.total);
+  setText('todayLabel', '当前题');
+  setText('accuracyVal', fmtScore(info.curScore) + '分');
+  setText('accuracyLabel', '本题分值');
+  return true;
 }
 
 function renderExamQuestion() {
@@ -990,6 +1035,7 @@ function renderExamQuestion() {
   const view = cur.view || cur.q;
   const q = cur.q;
   const answered = st.list.filter(x => !examAnswerEmpty(st.answers[x.q.id], x.q)).length;
+  const fullScore = st.list.reduce((s, x) => s + examFullScore(x.view || x.q), 0);
   const headName = st.paper
     ? '🎲 ' + escapeHtml(st.paper.title || (st.paper.cfg && st.paper.cfg.title) || '随机卷')
     : escapeHtml((kp && kp.content) || '练习组');
@@ -997,13 +1043,13 @@ function renderExamQuestion() {
   document.getElementById('examHead').innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
       <div style="font-size:.82rem;color:var(--text-secondary);">
-        <strong class="exam-kp-name">${headName}</strong><span class="exam-kp-sep"> · </span>第 ${st.idx + 1}/${st.list.length} 题<span class="exam-answered"> · 已答 ${answered}/${st.list.length}</span>
-        · ⏱ <span id="examTimer">${examTimerText()}</span>
+        <strong class="exam-kp-name">${headName}</strong><span class="exam-kp-sep"> · </span>第 ${st.idx + 1}/${st.list.length} 题<span class="exam-answered"> · 已答 ${answered}/${st.list.length}</span> · 满分 ${fmtScore(fullScore)} 分
+        · ⏱ <span id="examTimer">${examTimerText()}</span>${st.paper ? `<span id="examDraftState" style="font-size:.75rem;color:var(--text-muted);">${st.draftSavedAt ? ' · 草稿已保存 ' + escapeHtml(examClockText(st.draftSavedAt)) : ''}</span>` : ''}
       </div>
       <span class="exam-head-btns" style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center;">
         ${st.paper ? `<button class="btn btn-sm btn-ghost" onclick="paperPrintWindow(false)" title="按这份卷子的题序和选项顺序打印空白卷，可用纸笔作答">🖨 打印空白卷</button>` : ''}
         <button class="btn btn-sm btn-primary" onclick="examSubmit()">交卷</button>
-        <button class="btn btn-sm btn-ghost" onclick="exitExam()">退出（不交卷）</button>
+        <button class="btn btn-sm btn-ghost" onclick="exitExam()">${st.paper ? '暂存并退出' : '退出（不交卷）'}</button>
       </span>
     </div>`;
 
@@ -1019,6 +1065,7 @@ function renderExamQuestion() {
     const done = !examAnswerEmpty(st.answers[x.q.id], x.q);
     return `<button class="exam-dot${done ? ' done' : ''}${i === st.idx ? ' cur' : ''}" onclick="examJump(${i})" title="第 ${i + 1} 题">${i + 1}</button>`;
   }).join('');
+  if (typeof updateTopBar === 'function') updateTopBar();
 }
 
 function examBlankAnswer(q) {
@@ -1148,6 +1195,7 @@ function renderExamSheet() {
     const done = !examAnswerEmpty(st.answers[x.q.id], x.q);
     return `<button class="exam-dot${done ? ' done' : ''}${i === st.idx ? ' cur' : ''}" onclick="examJump(${i})" title="第 ${i + 1} 题">${i + 1}</button>`;
   }).join('');
+  if (typeof updateTopBar === 'function') updateTopBar();
 }
 
 function examJump(i) {

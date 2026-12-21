@@ -802,6 +802,9 @@ function paperSaveDraft() {
     }))
   };
   saveData(data);
+  st.draftSavedAt = Date.now();
+  const savedEl = document.getElementById('examDraftState');
+  if (savedEl) savedEl.textContent = ' · 草稿已保存 ' + examClockText(st.draftSavedAt);
 }
 
 function paperScheduleDraftSave() {

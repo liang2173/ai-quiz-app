@@ -66,6 +66,11 @@ function setAutoProgressCard(on) {
 }
 
 function switchTab(name) {
+  const activeTab = document.querySelector('.tab-btn.active');
+  if (activeTab && activeTab.dataset.tab === 'drill' && name !== 'drill' &&
+      typeof examIsActive === 'function' && examIsActive()) {
+    if (!confirm('当前考试还没交卷。离开练习页后计时会继续，已答内容会保留，之后可以从「练习」页回来继续。确定离开吗？')) return;
+  }
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
   document.querySelector(`[data-tab="${name}"]`).classList.add('active');
   document.querySelectorAll('.view').forEach(v => v.style.display = 'none');

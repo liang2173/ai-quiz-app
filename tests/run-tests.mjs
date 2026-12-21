@@ -30,6 +30,7 @@ const src = [
   fn('01-utility.js', 'uid'),
   fn('01-utility.js', 'escapeHtml'),
   fn('01-utility.js', 'jsStr'),
+  fn('01-utility.js', 'stripQuestionTypePrefix'),
   fn('01-utility.js', 'safeImageDataUrl'),
   fn('01-utility.js', 'kpImageIds'),
   fn('01-utility.js', 'projectImageIds'),
@@ -62,6 +63,7 @@ const src = [
   fn('04-engine.js', 'normalizeCurrentLevel'),
   fn('04-engine.js', 'previousLevelOf'),
   fn('04-engine.js', 'failReviewDue'),
+  fn('04-engine.js', 'questionTypeLabel'),
   fn('13-extract.js', 'normalizeForMatch'),
   fn('13-extract.js', 'stripLineDecor'),
   fn('13-extract.js', 'scanQuestionHeads'),
@@ -212,7 +214,7 @@ const {
   paperKindOf, paperKindsInPool, paperQuotaTotal, paperKindCounts, paperKindScoreDefault, paperDefaultPlan,
   paperWeight, paperWeightedOne, paperShuffleArr, paperPick, paperShuffleView,
   paperPrintHtml,
-  escapeHtml, jsStr, safeImageDataUrl, kpImageIds, projectImageIds, normalizeCurrentLevel, previousLevelOf, failReviewDue, todayKey, ensureToday,
+  escapeHtml, jsStr, stripQuestionTypePrefix, safeImageDataUrl, kpImageIds, projectImageIds, normalizeCurrentLevel, previousLevelOf, failReviewDue, questionTypeLabel, todayKey, ensureToday,
   loadImagesFrom, hasBackupImageMap,
   normalizeKpDrill
 } = ctx;
@@ -2398,6 +2400,19 @@ test('带 images 字段的新版完整备份覆盖恢复按备份替换图片库
   ctx.imageBank = { old: { dataUrl: 'data:image/png;base64,AAAA', name: '旧图' } };
   assert.equal(loadImagesFrom({ fresh: { dataUrl: 'data:image/png;base64,BBBB', name: '新图' } }, true), 1);
   assert.deepEqual(Object.keys(ctx.imageBank), ['fresh']);
+});
+
+test('题干开头的题型标注只在展示时剥离，材料等前缀保留', () => {
+  assert.equal(stripQuestionTypePrefix('【单选题】城市规模的研究包括哪些内容'), '城市规模的研究包括哪些内容');
+  assert.equal(stripQuestionTypePrefix('【多选题】 下列属于……的是'), '下列属于……的是');
+  assert.equal(stripQuestionTypePrefix('（单项选择题，2分）下列属于……的是'), '下列属于……的是');
+  assert.equal(stripQuestionTypePrefix('[判断题] 城市规模只包括人口规模'), '城市规模只包括人口规模');
+  assert.equal(stripQuestionTypePrefix('【材料】某城市人口增长情况如下'), '【材料】某城市人口增长情况如下');
+  assert.equal(stripQuestionTypePrefix('普通的题干'), '普通的题干');
+});
+test('单选题和单选题型口径统一，不再显示成“选择题”', () => {
+  assert.equal(questionTypeLabel('choice', { options: ['甲', '乙'], answer: '甲' }), '单选题');
+  assert.equal(questionTypeLabel('choice', { judge: true, options: ['正确', '错误'], answer: '正确' }), '判断题');
 });
 
 console.log(`\n${passed} 项通过${process.exitCode ? '，存在失败' : '，全部通过'}\n`);

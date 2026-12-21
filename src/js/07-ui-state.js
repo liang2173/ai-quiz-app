@@ -15,6 +15,12 @@ function getTotalActive() {
 }
 
 function updateTopBar() {
+  // 考试进行中，顶部栏改为显示当前这场考试的数据，避免和项目历史进度混淆
+  if (typeof renderExamTopBar === 'function' && renderExamTopBar()) return;
+  const todayLbl = document.getElementById('todayLabel');
+  const accLbl = document.getElementById('accuracyLabel');
+  if (todayLbl) todayLbl.textContent = '今日已刷';
+  if (accLbl) accLbl.textContent = '正确率';
   const p = proj();
   const activeBatch = p.activeBatch || 1;
   // Current batch progress (primary bar)
