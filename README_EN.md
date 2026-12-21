@@ -25,7 +25,7 @@ An AI-powered memory reinforcement tool built on cognitive science. Upload your 
 - **📱 Mobile Ready** — Verified at 390px width with no horizontal overflow; buttons no longer squeeze and the exam header stays on one line
 - **🎯 Question-Bank Practice** — Repeated drill over an imported bank: resume where you left off; wrong answers are re-inserted mid-queue; progress counts distinct questions only, retries don't take a slot; single- and multi-choice options are reshuffled every time a question opens, so you can't ride on position memory
 - **🔍 Per-Question Deep Analysis & Follow-Up** — On-demand AI call after answering: first checks whether the stem, options and answer are self-consistent, then explains the concept, option-by-option, common traps and a one-line memory hook; the analysis is cached locally and not regenerated on revisit; follow-up chat is stored separately and survives analysis regeneration
-- **🎲 Random Paper** — Build a paper from several practice groups: fixed question count or per-type quotas, weighting for untried and wrong answers, optional one-question-per-topic guarantee, shuffled questions and options, optional countdown with auto-submit; the last 20 papers are kept and can be retried whole or wrong-only; one-click printing of an A4 blank paper or a version with answers (also saveable as PDF)
+- **🎲 Random Paper** — Build a paper from several practice groups: per-type quotas by default (single choice, true/false, multiple choice, shared-option groups, cloze, fill-in-the-blank, short answer, and other subjective labels such as term explanation or essay are detected from the pool; 100 points spread across objective single choice / multiple choice / fill-in / subjective by default), or a fixed total question count; weights for untried and wrong answers, optional one-question-per-topic guarantee, shuffled questions and options, optional countdown with auto-submit; the last 20 papers are kept and can be retried whole or wrong-only; one-click printing of an A4 blank paper or a version with answers (also saveable as PDF)
 
 ## 🚀 Quick Start
 
@@ -80,9 +80,9 @@ Three methods:
 ### Random Paper
 
 1. On the practice list click "🎲 Random Paper"; tick the groups to draw from (all by default), the total pool size is shown in the header
-2. Set the size either as a total question count or as per-type quotas (single / multi & groups / fill / short)
+2. Per-type quotas are the default: the panel lists the types present in the pool — single choice, true/false, multiple choice, shared-option groups, cloze, fill-in-the-blank, short answer and other subjective labels — and assigns 100 points across objective single choice (40), multiple choice (20), fill-in-the-blank (10) and subjective (30) by default, clamped to the available questions; tick types and adjust question counts or points per question, or switch to a total question count
 3. Drawing preference has three levels: untried first with wrong answers weighted (default), wrong first, or fully random; "at least one per topic" prevents a whole chapter from being missed
-4. Question order and option order can both be shuffled. Option shuffling applies to single/multi choice only — grouped questions keep their order; grading and records always go back to the original question
+4. Question order defaults to single choice → true/false → multiple choice → shared-option groups → cloze → fill-in-the-blank → short answer (other subjective labels after short answer) and can be shuffled in the panel. Option shuffling applies to single/multi choice only — grouped questions keep their order; grading and records always go back to the original question
 5. Duration 0 means no limit; any other number runs a countdown that auto-submits
 6. After submitting, only correctness and attempt counts are recorded — progression is untouched; the paper is saved under "🗂 Papers" and can be retried whole or wrong-only
 7. At most 20 papers are kept; deleting one does not touch the question bank

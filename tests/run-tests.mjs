@@ -154,10 +154,22 @@ const src = [
   read('18-paper.js').match(/const PAPER_KINDS = \[[\s\S]*?\];/)[0],
   read('18-paper.js').match(/const PAPER_DEFAULT_QUOTA = [^\n]+;/)[0],
   read('18-paper.js').match(/const PAPER_DEFAULT_SCORE = [^\n]+;/)[0],
+  read('18-paper.js').match(/const PAPER_FAMILY_POINTS = [^\n]+;/)[0],
+  read('18-paper.js').match(/const PAPER_FAMILY_SCORE = [^\n]+;/)[0],
+  read('18-paper.js').match(/const PAPER_KIND_SORT = [^\n]+;/)[0],
+  fn('18-paper.js', 'paperKindFamily'),
+  fn('18-paper.js', 'paperKindLabel'),
+  fn('18-paper.js', 'paperKindSortNum'),
+  fn('18-paper.js', 'paperKindCompare'),
+  fn('18-paper.js', 'paperKindDefaultScore'),
+  fn('18-paper.js', 'paperScoreForKind'),
+  fn('18-paper.js', 'paperKindBaseQuota'),
   fn('18-paper.js', 'paperKindOf'),
+  fn('18-paper.js', 'paperKindsInPool'),
   fn('18-paper.js', 'paperQuotaTotal'),
   fn('18-paper.js', 'paperKindCounts'),
   fn('18-paper.js', 'paperKindScoreDefault'),
+  fn('18-paper.js', 'paperDefaultPlan'),
   fn('18-paper.js', 'paperWeight'),
   fn('18-paper.js', 'paperWeightedOne'),
   fn('18-paper.js', 'paperShuffleArr'),
@@ -166,6 +178,7 @@ const src = [
   fn('18-paper.js', 'paperPrintHtml'),
   fn('03-store.js', 'todayKey'),
   fn('03-store.js', 'ensureToday'),
+  fn('15-boot.js', 'normalizeKpDrill'),
 ].join('\n');
 
 const ctx = vm.createContext({ console, Date, Math, String, Array, Set, Object, Map, JSON, settings: {}, imageBank: {} });
@@ -192,9 +205,12 @@ const {
   jsonTypeKind, parseBlanksFromAnswer, normalizeQuestionItem, parseQuestionJSON, agentPromptText, examFullScore, examScoreQuestion,
   buildJSONQuestion, jsonHasKnowledge, jsonKnowledgeGroups, jsonKnowledgeGroupCount, buildJSONKP, buildJSONKPs,
   examSelfRatio, examSelfTierByRatio, qaFingerprint, qaCacheOf, qaChatSlice,
-  paperKindOf, paperQuotaTotal, paperKindCounts, paperKindScoreDefault, paperWeight, paperWeightedOne, paperShuffleArr, paperPick, paperShuffleView,
+  paperKindFamily, paperKindLabel, paperKindSortNum, paperKindCompare, paperKindDefaultScore, paperScoreForKind, paperKindBaseQuota,
+  paperKindOf, paperKindsInPool, paperQuotaTotal, paperKindCounts, paperKindScoreDefault, paperDefaultPlan,
+  paperWeight, paperWeightedOne, paperShuffleArr, paperPick, paperShuffleView,
   paperPrintHtml,
-  escapeHtml, jsStr, safeImageDataUrl, kpImageIds, projectImageIds, normalizeCurrentLevel, previousLevelOf, todayKey, ensureToday
+  escapeHtml, jsStr, safeImageDataUrl, kpImageIds, projectImageIds, normalizeCurrentLevel, previousLevelOf, todayKey, ensureToday,
+  normalizeKpDrill
 } = ctx;
 
 let passed = 0;
@@ -1758,7 +1774,7 @@ test('带 knowledge 出处的 JSON 按知识点拆成常规 KP，走选择→填
   const kps = buildJSONKPs(parsed.items, '第1章样题', null);
   assert.equal(kps.length, 2);
   assert.equal(kps[0].content, '第1章·（一）甲');
-  assert.equal(kps[0].drill, undefined);
+  assert.equal(kps[0].drill, false);
   assert.equal(kps[0].currentLevel, 'choice');
   assert.deepEqual(Array.from(getLevelOrder(kps[0])), ['choice', 'fill_blank', 'short_answer']);
   assert.equal(kps[0].questions.choice.length, 1);
@@ -1787,6 +1803,15 @@ test('没有 knowledge 的整卷 JSON 仍作为练习组（不晋级、不斩杀
   assert.equal(kp.drill, true);
   assert.equal(kp.content, '期末卷（练习组）');
   assert.equal(kp.questions.choice.length, 1);
+});
+
+test('启动迁移：带 source 的知识点不会被误标成练习组，旧练习组仍保留', () => {
+  assert.equal(normalizeKpDrill({ source: '第1章', imported: true, drill: true, tags: ['导入题库', 'JSON'] }).drill, false);
+  assert.equal(normalizeKpDrill({ source: '第1章', imported: true, tags: ['导入题库', 'JSON'] }).drill, false);
+  assert.equal(normalizeKpDrill({ imported: true, tags: ['导入题库', 'JSON'] }).drill, true);
+  assert.equal(normalizeKpDrill({ tags: ['手动导入'] }).drill, true);
+  assert.equal(normalizeKpDrill({ drill: true, tags: [] }).drill, true);
+  assert.equal(normalizeKpDrill({ tags: [] }).drill, false);
 });
 
 console.log('\n[18] 深度解析缓存');
@@ -1838,13 +1863,60 @@ function seeded(seed) {
   return () => { s = (s * 1103515245 + 12345) % 2147483648; return s / 2147483648; };
 }
 
-test('题型归类：单选 / 多选与题组 / 填空 / 简答', () => {
+test('题型归类：单选 / 判断 / 多选 / 题组 / 填空 / 简答与主观题型', () => {
   assert.equal(paperKindOf({ type: 'choice', options: ['甲', '乙'], answer: '甲' }), 'single');
   assert.equal(paperKindOf({ type: 'choice', multi: true, options: ['甲', '乙'], answer: 'AB' }), 'multi');
-  assert.equal(paperKindOf({ type: 'choice', subs: [{ text: '小题' }], options: ['甲', '乙'], answer: '甲' }), 'multi');
+  assert.equal(paperKindOf({ type: 'choice', subs: [{ text: '小题' }], options: ['甲', '乙'], answer: '甲' }), 'shared');
+  assert.equal(paperKindOf({ type: 'choice', subs: [{ text: '小题', options: ['甲', '乙'] }], options: ['甲', '乙'], answer: '甲' }), 'cloze');
+  assert.equal(paperKindOf({ type: 'choice', judge: true, options: ['正确', '错误'], answer: '正确' }), 'judge');
+  assert.equal(paperKindOf({ type: 'choice', originType: '判断题', options: ['正确', '错误'], answer: '正确' }), 'judge');
   assert.equal(paperKindOf({ type: 'fill_blank', answer: 'x' }), 'fill');
   assert.equal(paperKindOf({ type: 'short_answer', answer: 'x' }), 'short');
+  assert.equal(paperKindOf({ type: 'short_answer', originType: '简答题', answer: 'x' }), 'short');
+  assert.equal(paperKindOf({ type: 'short_answer', originType: '名词解释', answer: 'x' }), 'short:名词解释');
   assert.equal(paperKindOf(null), 'single');
+  assert.equal(paperKindLabel('judge'), '判断');
+  assert.equal(paperKindLabel('shared'), '共用选项');
+  assert.equal(paperKindLabel('short:名词解释'), '名词解释');
+  assert.equal(paperKindFamily('judge'), 'objective');
+  assert.equal(paperKindFamily('shared'), 'multi');
+  assert.equal(paperKindFamily('short:名词解释'), 'subjective');
+  const kinds = paperKindsInPool([
+    { q: { type: 'short_answer', originType: '名词解释' } },
+    { q: { type: 'short_answer' } },
+    { q: { type: 'choice', judge: true } },
+    { q: { type: 'choice', options: ['甲', '乙'], answer: '甲' } },
+    { q: { type: 'choice', subs: [{ text: '小题' }] } },
+    { q: { type: 'choice', subs: [{ text: '小题', options: ['甲', '乙'] }] } },
+    { q: { type: 'choice', multi: true, options: ['甲', '乙'], answer: 'AB' } },
+    { q: { type: 'fill_blank' } }
+  ]);
+  assert.deepEqual(kinds, ['single', 'judge', 'multi', 'shared', 'cloze', 'fill', 'short', 'short:名词解释']);
+});
+
+test('默认配额按题型类别分 100 分，单选 2 分、判断 1 分、其他主观题单列', () => {
+  const plan = paperDefaultPlan(['single', 'judge', 'multi', 'shared', 'cloze', 'fill', 'short', 'short:名词解释']);
+  assert.equal(plan.scores.single, 2);
+  assert.equal(plan.scores.judge, 1);
+  assert.equal(plan.scores.multi, 4);
+  assert.equal(plan.scores.shared, 4);
+  assert.equal(plan.scores.cloze, 4);
+  assert.equal(plan.scores.fill, 2);
+  assert.equal(plan.scores.short, 10);
+  assert.equal(plan.scores['short:名词解释'], 10);
+  const total = Object.keys(plan.quotas).reduce((s, k) => s + plan.quotas[k] * plan.scores[k], 0);
+  assert.equal(total, 100);
+  assert.ok(plan.quotas['short'] >= 1 && plan.quotas['short:名词解释'] >= 1, '两种主观题都应分到题');
+  const onlyJudge = paperDefaultPlan(['judge']);
+  assert.equal(onlyJudge.scores.judge, 1);
+  assert.equal(onlyJudge.quotas.judge, 40);
+  const noFill = paperDefaultPlan(['single', 'multi', 'short']);
+  assert.equal(noFill.quotas.fill, undefined);
+  const noSingle = paperDefaultPlan(['multi', 'short']);
+  assert.equal(noSingle.scores.multi, 4);
+  assert.equal(noSingle.scores.short, 10);
+  const multiTotal = noSingle.quotas.multi * noSingle.scores.multi + noSingle.quotas.short * noSingle.scores.short;
+  assert.equal(multiTotal, 100);
 });
 
 test('抽题：题量够就刚好抽满，且不重复', () => {
@@ -1880,6 +1952,23 @@ test('按题型配额抽题：各类数量按配额来，某类不够就少给',
   assert.equal(kinds.join(','), 'single,single,single,fill,short', '默认按题型固定顺序');
 });
 
+test('按细分题型配额抽题：判断、共用选项、完型和自主题型分别计数', () => {
+  const pool = [
+    { kpId: 'k', type: 'choice', q: { id: 's1', type: 'choice', text: '单选', options: ['甲', '乙'], answer: '甲' } },
+    { kpId: 'k', type: 'choice', q: { id: 'j1', type: 'choice', originType: '判断题', text: '判断', options: ['正确', '错误'], answer: '正确' } },
+    { kpId: 'k', type: 'choice', q: { id: 'p1', type: 'choice', text: '共用', options: ['甲', '乙'], answer: '甲', subs: [{ text: '小题1' }, { text: '小题2' }] } },
+    { kpId: 'k', type: 'choice', q: { id: 'c1', type: 'choice', text: '完型', options: ['甲', '乙'], answer: '甲', subs: [{ text: '小题', options: ['甲', '乙'] }] } },
+    { kpId: 'k', type: 'short_answer', q: { id: 'n1', type: 'short_answer', originType: '名词解释', text: '名词', answer: '答案' } }
+  ];
+  const items = paperPick(pool, { quotas: { single: 0, judge: 1, shared: 1, cloze: 1, 'short:名词解释': 1, fill: 0, multi: 0, short: 0 }, weight: 'flat' }, seeded(5));
+  assert.deepEqual(Array.from(items, x => paperKindOf(x.q)), ['judge', 'shared', 'cloze', 'short:名词解释']);
+  const items2 = paperPick(pool, { quotas: { single: 1, judge: 0, shared: 0, cloze: 0, 'short:名词解释': 0, fill: 0, multi: 0, short: 0 }, weight: 'flat' }, seeded(5));
+  assert.deepEqual(Array.from(items2, x => x.q.id), ['s1'], '单选配额只抽单选，不漏进判断');
+  const legacy = paperPick(pool, { quotas: { single: 2, multi: 2 }, weight: 'flat' }, seeded(5));
+  assert.equal(legacy.filter(x => paperKindOf(x.q) === 'single' || paperKindOf(x.q) === 'judge').length, 2, '旧存档 single 配额兼容判断');
+  assert.equal(legacy.filter(x => ['multi', 'shared', 'cloze'].indexOf(paperKindOf(x.q)) >= 0).length, 2, '旧存档 multi 配额兼容题组');
+});
+
 test('题型统计与默认分值：按题型计数、同分沿用、混分用默认', () => {
   const counts = paperKindCounts(makePool());
   assert.equal(counts.single, 10);
@@ -1891,9 +1980,13 @@ test('题型统计与默认分值：按题型计数、同分沿用、混分用�
     { kpId: 'k', type: 'fill_blank', q: { id: 'x2', type: 'fill_blank', score: 4, answer: 'b' } }
   ];
   assert.equal(paperKindScoreDefault(same, 'fill'), 4);
-  assert.equal(paperKindScoreDefault(makePool(), 'single'), 1);
+  assert.equal(paperKindScoreDefault(makePool(), 'single'), 2);
   const mixed = same.concat([{ kpId: 'k', type: 'fill_blank', q: { id: 'x3', type: 'fill_blank', score: 6, answer: 'c' } }]);
   assert.equal(paperKindScoreDefault(mixed, 'fill'), 2);
+  assert.equal(paperScoreForKind({ single: 3, multi: 5, fill: 2, short: 8 }, 'judge'), 3);
+  assert.equal(paperScoreForKind({ single: 3, multi: 5, fill: 2, short: 8 }, 'shared'), 5);
+  assert.equal(paperScoreForKind({ single: 3, multi: 5, fill: 2, short: 8 }, 'short:名词解释'), 8);
+  assert.equal(paperScoreForKind({ judge: 2, multi: 5 }, 'judge'), 2);
 });
 
 test('抽题默认按题型固定顺序，显式 shuffle 才乱序', () => {

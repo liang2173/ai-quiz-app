@@ -74,6 +74,19 @@ document.getElementById('textInput').addEventListener('keydown', e => {
 });
 
 // Init
+// 规范化 kp.drill：
+// - 按知识点导入的 JSON 带 source，是常规刷题 KP；早期版本漏写 drill=false，
+//   被“imported 即练习组”的旧迁移误标过，这里纠正回来
+// - 旧版练习组（imported / 手动导入）没有 drill 字段，补成 true
+// - 其余常规知识点明确写 false，避免下次启动再被误判
+function normalizeKpDrill(kp) {
+  if (!kp) return kp;
+  if (kp.source && kp.drill === true) kp.drill = false;
+  if (kp.drill === undefined && !kp.source && (kp.imported || (kp.tags || []).indexOf('手动导入') >= 0)) kp.drill = true;
+  if (kp.drill === undefined) kp.drill = false;
+  return kp;
+}
+
 function init() {
   // 设置项补默认值（老用户升级时不丢原有设置）
   if (!settings.batchSize) settings.batchSize = BATCH_SIZE;
@@ -93,8 +106,7 @@ function init() {
       ['choice', 'fill_blank', 'short_answer'].forEach(t => {
         if (!Array.isArray(kp.questions[t])) kp.questions[t] = [];
       });
-      // 老数据迁移：之前导入的题目（AI 抽取的 imported、手动导入的标签）没有 drill 标记，补上并归到练习模式
-      if (kp.drill === undefined && (kp.imported || (kp.tags || []).indexOf('手动导入') >= 0)) kp.drill = true;
+      normalizeKpDrill(kp);
       if (kp.drill) {
         // 练习组：不参与等级/熟练度那套，只保证练习字段齐全
         if (kp.drillRounds === undefined) kp.drillRounds = 0;

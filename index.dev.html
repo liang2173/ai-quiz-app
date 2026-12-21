@@ -9461,6 +9461,19 @@ document.getElementById('textInput').addEventListener('keydown', e => {
 });
 
 // Init
+// 规范化 kp.drill：
+// - 按知识点导入的 JSON 带 source，是常规刷题 KP；早期版本漏写 drill=false，
+//   被“imported 即练习组”的旧迁移误标过，这里纠正回来
+// - 旧版练习组（imported / 手动导入）没有 drill 字段，补成 true
+// - 其余常规知识点明确写 false，避免下次启动再被误判
+function normalizeKpDrill(kp) {
+  if (!kp) return kp;
+  if (kp.source && kp.drill === true) kp.drill = false;
+  if (kp.drill === undefined && !kp.source && (kp.imported || (kp.tags || []).indexOf('手动导入') >= 0)) kp.drill = true;
+  if (kp.drill === undefined) kp.drill = false;
+  return kp;
+}
+
 function init() {
   // 设置项补默认值（老用户升级时不丢原有设置）
   if (!settings.batchSize) settings.batchSize = BATCH_SIZE;
@@ -9480,8 +9493,7 @@ function init() {
       ['choice', 'fill_blank', 'short_answer'].forEach(t => {
         if (!Array.isArray(kp.questions[t])) kp.questions[t] = [];
       });
-      // 老数据迁移：之前导入的题目（AI 抽取的 imported、手动导入的标签）没有 drill 标记，补上并归到练习模式
-      if (kp.drill === undefined && (kp.imported || (kp.tags || []).indexOf('手动导入') >= 0)) kp.drill = true;
+      normalizeKpDrill(kp);
       if (kp.drill) {
         // 练习组：不参与等级/熟练度那套，只保证练习字段齐全
         if (kp.drillRounds === undefined) kp.drillRounds = 0;
@@ -10137,6 +10149,7 @@ function buildJSONKPs(items, title, bindImage) {
       reviewEase: 1.8,
       reviewPasses: 0,
       imported: true,
+      drill: false,
       examHistory: []
     });
   });
@@ -11403,29 +11416,107 @@ function qaCopy() {
 // 抽题全在本地算，不调用任何 API。
 // ──────────────────────────────────────
 
-// 配额面板的四个格子。题组类（共用选项、完型）归到「多选 / 题组」，整组仍算一道题
+// 基础题型。实际面板按题池里出现的题型动态展开（见 paperKindOf / paperKindsInPool）
 const PAPER_KINDS = [
-  { key: 'single', label: '单选（含判断）' },
-  { key: 'multi', label: '多选 / 题组' },
+  { key: 'single', label: '单选' },
+  { key: 'multi', label: '多选' },
   { key: 'fill', label: '填空' },
   { key: 'short', label: '简答' }
 ];
 
+// 默认满分的四个类别：客观单选 40、多选 20、填空 10、主观题 30
+const PAPER_FAMILY_POINTS = { objective: 40, multi: 20, fill: 10, subjective: 30 };
+const PAPER_FAMILY_SCORE = { objective: 2, multi: 4, fill: 2, subjective: 10 };
+const PAPER_KIND_SORT = { single: 10, judge: 20, multi: 30, shared: 40, cloze: 50, fill: 60, short: 70 };
+
+function paperKindFamily(kind) {
+  if (kind === 'single' || kind === 'judge') return 'objective';
+  if (kind === 'multi' || kind === 'shared' || kind === 'cloze') return 'multi';
+  if (kind === 'fill') return 'fill';
+  if (kind === 'short' || (typeof kind === 'string' && kind.indexOf('short:') === 0)) return 'subjective';
+  return 'objective';
+}
+
+function paperKindLabel(kind) {
+  if (kind === 'judge') return '判断';
+  if (kind === 'shared') return '共用选项';
+  if (kind === 'cloze') return '完型填空';
+  const known = PAPER_KINDS.find(k => k.key === kind);
+  if (known) return known.label;
+  if (typeof kind === 'string' && kind.indexOf('short:') === 0) return kind.slice(6) || '简答';
+  return String(kind);
+}
+
+function paperKindSortNum(kind) {
+  if (PAPER_KIND_SORT[kind] !== undefined) return PAPER_KIND_SORT[kind];
+  return (typeof kind === 'string' && kind.indexOf('short:') === 0) ? 80 : 90;
+}
+
+function paperKindCompare(a, b) {
+  const d = paperKindSortNum(a) - paperKindSortNum(b);
+  if (d) return d;
+  const la = paperKindLabel(a), lb = paperKindLabel(b);
+  return la < lb ? -1 : (la > lb ? 1 : 0);
+}
+
+function paperKindDefaultScore(kind) {
+  if (kind === 'judge') return 1;
+  if (kind === 'shared' || kind === 'cloze') return PAPER_FAMILY_SCORE.multi;
+  return PAPER_FAMILY_SCORE[paperKindFamily(kind)] || PAPER_DEFAULT_SCORE[kind] || 2;
+}
+
+// 兼容旧卷子存档：旧版 cfg.scores 只有 single/multi/short 三个键
+function paperScoreForKind(scores, kind) {
+  if (!scores) return 0;
+  const get = k => {
+    const v = scores[k];
+    return (v === undefined || v === null) ? 0 : (Number(v) || 0);
+  };
+  let v = get(kind);
+  if (v <= 0) {
+    if (kind === 'judge') v = get('single');
+    else if (kind === 'shared' || kind === 'cloze') v = get('multi');
+    else if (typeof kind === 'string' && kind.indexOf('short:') === 0) v = get('short');
+  }
+  return v > 0 ? v : 0;
+}
+
+function paperKindBaseQuota(kind) {
+  if (PAPER_DEFAULT_QUOTA[kind] !== undefined) return PAPER_DEFAULT_QUOTA[kind];
+  return paperKindFamily(kind) === 'subjective' ? 2 : 1;
+}
+
 function paperKindOf(q) {
   if (!q) return 'single';
   if (q.type === 'fill_blank') return 'fill';
-  if (q.type === 'short_answer') return 'short';
+  if (q.type === 'short_answer') {
+    const t = (q.originType || '').trim();
+    return (t && !/^(简答|问答)/.test(t)) ? ('short:' + t) : 'short';
+  }
   if (q.type === 'choice') {
-    if (isSharedGroup(q) || isClozeGroup(q) || isMultiQuestion(q)) return 'multi';
+    if (isSharedGroup(q)) return 'shared';
+    if (isClozeGroup(q)) return 'cloze';
+    const t = (q.originType || '').trim();
+    if (/^(多选|不定项)/.test(t) || isMultiQuestion(q)) return 'multi';
+    if (q.judge || /^判断/.test(t)) return 'judge';
     return 'single';
   }
   return 'single';
 }
 
+function paperKindsInPool(pool) {
+  const set = {};
+  (pool || []).forEach(x => {
+    if (!x || !x.q) return;
+    set[paperKindOf(x.q)] = true;
+  });
+  return Object.keys(set).sort(paperKindCompare);
+}
+
 function paperQuotaTotal(cfg) {
   const q = cfg && cfg.quotas;
   if (!q) return 0;
-  return PAPER_KINDS.reduce((s, k) => s + Math.max(0, Number(q[k.key]) || 0), 0);
+  return Object.keys(q).reduce((s, k) => s + Math.max(0, Number(q[k]) || 0), 0);
 }
 
 const PAPER_DEFAULT_QUOTA = { single: 12, multi: 3, fill: 3, short: 2 };
@@ -11435,8 +11526,9 @@ function paperKindCounts(pool) {
   const counts = {};
   PAPER_KINDS.forEach(k => { counts[k.key] = 0; });
   (pool || []).forEach(x => {
+    if (!x || !x.q) return;
     const kind = paperKindOf(x.q);
-    if (counts[kind] !== undefined) counts[kind]++;
+    counts[kind] = (counts[kind] || 0) + 1;
   });
   return counts;
 }
@@ -11446,7 +11538,46 @@ function paperKindScoreDefault(pool, kind) {
   const arr = (pool || []).filter(x => paperKindOf(x.q) === kind);
   const ss = arr.map(x => parseFloat(x.q && x.q.score)).filter(v => isFinite(v) && v > 0);
   if (arr.length && ss.length === arr.length && ss.every(v => v === ss[0])) return ss[0];
-  return PAPER_DEFAULT_SCORE[kind] || 1;
+  return paperKindDefaultScore(kind);
+}
+
+// 按题池里实际有题的类别分配默认满分（合计 100 分），题量尽量整除
+function paperDefaultPlan(kinds) {
+  const avail = Array.from(new Set(kinds || []));
+  const hasFam = f => avail.some(k => paperKindFamily(k) === f);
+  const fams = ['objective', 'multi', 'fill', 'subjective'].filter(hasFam);
+  const points = {};
+  fams.forEach(f => { points[f] = PAPER_FAMILY_POINTS[f]; });
+  // 只有多选和主观题时，按 60/40 分配
+  if (fams.length === 2 && fams.indexOf('multi') >= 0 && fams.indexOf('subjective') >= 0) {
+    points.multi = 60;
+    points.subjective = 40;
+  }
+  const quotas = {}, scores = {};
+  fams.forEach(f => {
+    const list = avail.filter(k => paperKindFamily(k) === f).sort(paperKindCompare);
+    const total = points[f];
+    let baseScore;
+    if (f === 'objective') {
+      // 有单选时，单选 2 分、判断等其他考点 1 分；只有判断时每道 1 分
+      baseScore = (list.indexOf('single') >= 0 && total >= list.length + 1) ? 2 : 1;
+    } else {
+      baseScore = PAPER_FAMILY_SCORE[f];
+    }
+    list.forEach(k => {
+      scores[k] = (f === 'objective' && k !== 'single') ? 1 : baseScore;
+      quotas[k] = Math.floor(total / scores[k] / list.length);
+    });
+    let left = total - list.reduce((s, k) => s + quotas[k] * scores[k], 0);
+    while (left > 0) {
+      let added = false;
+      list.forEach(k => {
+        if (left >= scores[k]) { quotas[k]++; left -= scores[k]; added = true; }
+      });
+      if (!added) break;
+    }
+  });
+  return { quotas, scores };
 }
 
 // 抽中概率的权重。默认：没做过最高，做错次之，做对过最低
@@ -11503,10 +11634,20 @@ function paperPick(pool, cfg, rnd) {
 
   if (quotaTotal > 0) {
     // 按题型配额：某类不够就少几题，面板会提示
-    PAPER_KINDS.forEach(k => {
-      let n = Math.max(0, Number((c.quotas || {})[k.key]) || 0);
+    const quotas = c.quotas || {};
+    const has = k => Object.prototype.hasOwnProperty.call(quotas, k);
+    Object.keys(quotas).sort(paperKindCompare).forEach(key => {
+      let n = Math.max(0, Number(quotas[key]) || 0);
       while (n-- > 0) {
-        const hit = paperWeightedOne(restOf(x => paperKindOf(x.q) === k.key), c.weight, rand);
+        const hit = paperWeightedOne(restOf(x => {
+          const kind = paperKindOf(x.q);
+          if (kind === key) return true;
+          // 旧存档的 single/multi/short 配额包含新拆出来的细题型
+          if (key === 'single' && kind === 'judge') return !has('judge');
+          if (key === 'multi' && (kind === 'shared' || kind === 'cloze')) return !has(kind);
+          if (key === 'short' && kind.indexOf('short:') === 0) return !has(kind);
+          return false;
+        }), c.weight, rand);
         if (!hit) break;
         take(hit);
       }
@@ -11531,10 +11672,8 @@ function paperPick(pool, cfg, rnd) {
   }
 
   if (c.shuffle === true) return paperShuffleArr(out, rand);
-  // 默认固定题型顺序：单选 → 多选/题组 → 填空 → 简答；同类内保持抽题随机顺序
-  const kindOrder = {};
-  PAPER_KINDS.forEach((k, i) => { kindOrder[k.key] = i; });
-  return out.slice().sort((a, b) => (kindOrder[paperKindOf(a.q)] - kindOrder[paperKindOf(b.q)]));
+  // 默认固定题型顺序：单选 → 判断 → 多选 → 共用选项 → 完型 → 填空 → 简答（其他主观题按名称排在后面）
+  return out.slice().sort((a, b) => paperKindCompare(paperKindOf(a.q), paperKindOf(b.q)));
 }
 
 // 选项乱序：给一份「选项重排 + 答案改成文本」的副本用于渲染和判分，原题不动，记账仍写原题。
@@ -11542,7 +11681,7 @@ function paperPick(pool, cfg, rnd) {
 // fixedOrder 可传回上次保存的选项下标顺序，用于恢复草稿时保持顺序一致
 function paperShuffleView(q, rnd, fixedOrder) {
   const rand = rnd || Math.random;
-  if (!q || q.type !== 'choice' || q.judge) return null;
+  if (!q || q.type !== 'choice' || q.judge || paperKindOf(q) === 'judge') return null;
   if (isSharedGroup(q) || isClozeGroup(q)) return null;
   const opts = (q.options || []).slice();
   if (opts.length < 3) return null;
@@ -11644,6 +11783,7 @@ function paperFindQuestion(qid) {
 let paperPanelSel = null;   // 勾选中的知识点 id 集合；null = 还没打开过
 let paperPanelSeen = new Set();   // 上次打开面板时见过的组，用来把新导入的组自动勾上
 let paperPanelProjectId = null;   // 面板选择属于哪个项目，切换项目后重新开始
+let paperPanelKinds = [];   // 当前面板实际列出的题型 key，顺序与 DOM 下标一致
 
 function openPaperPanel() {
   const scopes = paperScopes();
@@ -11677,8 +11817,10 @@ function paperSelClick(kpId, on) {
 }
 
 function paperPanelAll(onlyDrill) {
+  const scopes = paperScopes();
+  if (onlyDrill && !scopes.some(s => s.drill)) { toast('当前没有可组卷的练习组', 'warning'); return; }
   paperPanelSel = new Set();
-  paperScopes().forEach(s => { if (!onlyDrill || s.drill) paperPanelSel.add(s.kp.id); });
+  scopes.forEach(s => { if (!onlyDrill || s.drill) paperPanelSel.add(s.kp.id); });
   document.querySelectorAll('#paperScopeList input[type=checkbox]').forEach(b => {
     b.checked = paperPanelSel.has(b.getAttribute('data-kp'));
   });
@@ -11694,27 +11836,28 @@ function paperPanelQuotaMode() {
   paperQuotaPreview();
 }
 
-function paperQuotaKindToggle(key) {
-  const onEl = document.getElementById('paperOn_' + key);
-  const qEl = document.getElementById('paperQ_' + key);
-  const sEl = document.getElementById('paperS_' + key);
+function paperQuotaKindToggle(i) {
+  const key = paperPanelKinds[i];
+  const onEl = document.getElementById('paperOn_' + i);
+  const qEl = document.getElementById('paperQ_' + i);
+  const sEl = document.getElementById('paperS_' + i);
   if (!onEl || !qEl || !sEl) return;
   const on = !!onEl.checked;
   qEl.disabled = !on;
   sEl.disabled = !on;
   if (on && !(Math.max(0, parseInt(qEl.value, 10) || 0) > 0)) {
     const avail = Number(onEl.getAttribute('data-avail') || 0);
-    qEl.value = Math.max(1, Math.min(avail || 1, PAPER_DEFAULT_QUOTA[key] || 1));
+    qEl.value = Math.max(1, Math.min(avail || 1, paperKindBaseQuota(key) || 1));
   }
-  paperQuotaRowPreview(key);
+  paperQuotaRowPreview(i);
   paperQuotaPreview();
 }
 
-function paperQuotaRowPreview(key) {
-  const onEl = document.getElementById('paperOn_' + key);
-  const qEl = document.getElementById('paperQ_' + key);
-  const sEl = document.getElementById('paperS_' + key);
-  const sub = document.getElementById('paperSub_' + key);
+function paperQuotaRowPreview(i) {
+  const onEl = document.getElementById('paperOn_' + i);
+  const qEl = document.getElementById('paperQ_' + i);
+  const sEl = document.getElementById('paperS_' + i);
+  const sub = document.getElementById('paperSub_' + i);
   if (!onEl || !qEl || !sEl || !sub) return;
   const on = !!onEl.checked;
   const q = on ? Math.max(0, parseInt(qEl.value, 10) || 0) : 0;
@@ -11727,17 +11870,17 @@ function paperQuotaRowPreview(key) {
 function paperQuotaPreview() {
   let totalQ = 0;
   let totalS = 0;
-  PAPER_KINDS.forEach(k => {
-    const onEl = document.getElementById('paperOn_' + k.key);
+  paperPanelKinds.forEach((key, i) => {
+    const onEl = document.getElementById('paperOn_' + i);
     if (!onEl) return;
     const on = !!onEl.checked && !onEl.disabled;
-    const qEl = document.getElementById('paperQ_' + k.key);
-    const sEl = document.getElementById('paperS_' + k.key);
+    const qEl = document.getElementById('paperQ_' + i);
+    const sEl = document.getElementById('paperS_' + i);
     const q = on ? Math.max(0, parseInt((qEl || {}).value, 10) || 0) : 0;
     const s = on ? Math.max(0, parseFloat((sEl || {}).value) || 0) : 0;
     totalQ += q;
     totalS += q * s;
-    paperQuotaRowPreview(k.key);
+    paperQuotaRowPreview(i);
   });
   const total = document.getElementById('paperQuotaTotal');
   if (total) total.textContent = `共 ${totalQ} 题 · 满分 ${fmtScore(totalS)} 分`;
@@ -11749,17 +11892,18 @@ function paperPanelSyncKinds(resetDefaults) {
   const selSet = paperPanelSel || new Set(scopes.map(s => s.kp.id));
   const pool = paperPool(Array.from(selSet));
   const counts = paperKindCounts(pool);
+  const kinds = paperPanelKinds.filter(k => (counts[k] || 0) > 0);
+  const plan = paperDefaultPlan(kinds);
   const selCount = document.getElementById('paperSelCount');
   if (selCount) selCount.textContent = selSet.size + ' / ' + scopes.length;
   const poolTotal = document.getElementById('paperPoolTotal');
   if (poolTotal) poolTotal.textContent = pool.length;
 
-  PAPER_KINDS.forEach(k => {
-    const key = k.key;
-    const onEl = document.getElementById('paperOn_' + key);
-    const qEl = document.getElementById('paperQ_' + key);
-    const sEl = document.getElementById('paperS_' + key);
-    const avEl = document.getElementById('paperAvail_' + key);
+  paperPanelKinds.forEach((key, i) => {
+    const onEl = document.getElementById('paperOn_' + i);
+    const qEl = document.getElementById('paperQ_' + i);
+    const sEl = document.getElementById('paperS_' + i);
+    const avEl = document.getElementById('paperAvail_' + i);
     if (!onEl || !qEl || !sEl) return;
     const prevAvail = Number(onEl.getAttribute('data-avail') || 0);
     const avail = counts[key] || 0;
@@ -11775,9 +11919,10 @@ function paperPanelSyncKinds(resetDefaults) {
       sEl.disabled = false;
       const newlyAvail = prevAvail <= 0;
       if (resetDefaults || newlyAvail) {
-        onEl.checked = true;
-        qEl.value = Math.min(avail, PAPER_DEFAULT_QUOTA[key] || 1);
-        sEl.value = paperKindScoreDefault(pool, key);
+        const dq = Math.min(avail, plan.quotas[key] || 0);
+        onEl.checked = dq > 0;
+        qEl.value = dq;
+        sEl.value = plan.scores[key] || paperKindDefaultScore(key);
       } else {
         let qv = Math.max(0, parseInt(qEl.value, 10) || 0);
         if (qv > avail) qv = avail;
@@ -11789,7 +11934,7 @@ function paperPanelSyncKinds(resetDefaults) {
       sEl.disabled = !onEl.checked;
     }
     onEl.setAttribute('data-avail', String(avail));
-    paperQuotaRowPreview(key);
+    paperQuotaRowPreview(i);
   });
   paperQuotaPreview();
 }
@@ -11800,6 +11945,7 @@ function renderPaperPanel() {
   const sel = paperPanelSel || new Set(scopes.map(s => s.kp.id));
   paperPanelSel = sel;
   const totalPool = paperPool(Array.from(sel)).length;
+  paperPanelKinds = paperKindsInPool(paperPool(scopes.map(s => s.kp.id)));
 
   const rows = scopes.map(s => {
     const badges = [`${s.total} 题`, s.wrong ? `<span style="color:var(--danger);">错 ${s.wrong}</span>` : '', s.untried ? `没做 ${s.untried}` : '']
@@ -11811,19 +11957,19 @@ function renderPaperPanel() {
     </label>`;
   }).join('');
 
-  const quotaInputs = PAPER_KINDS.map(k => `
-    <div class="paper-quota-row" data-kind="${k.key}">
+  const quotaInputs = paperPanelKinds.map((key, i) => `
+    <div class="paper-quota-row">
       <label class="paper-quota-item paper-quota-check">
-        <input type="checkbox" id="paperOn_${k.key}" onchange="paperQuotaKindToggle('${k.key}')"> ${k.label}
+        <input type="checkbox" id="paperOn_${i}" onchange="paperQuotaKindToggle(${i})"> ${escapeHtml(paperKindLabel(key))}
       </label>
-      <span class="paper-quota-avail" id="paperAvail_${k.key}"></span>
+      <span class="paper-quota-avail" id="paperAvail_${i}"></span>
       <label class="paper-quota-item">题量
-        <input type="number" id="paperQ_${k.key}" min="0" max="99" value="0" oninput="paperQuotaPreview()">
+        <input type="number" id="paperQ_${i}" min="0" max="99" value="0" oninput="paperQuotaPreview()">
       </label>
       <label class="paper-quota-item">每题
-        <input type="number" id="paperS_${k.key}" min="0.5" max="100" step="0.5" value="1" oninput="paperQuotaPreview()"> 分
+        <input type="number" id="paperS_${i}" min="0.5" max="100" step="0.5" value="1" oninput="paperQuotaPreview()"> 分
       </label>
-      <span class="paper-quota-sub" id="paperSub_${k.key}"></span>
+      <span class="paper-quota-sub" id="paperSub_${i}"></span>
     </div>`).join('');
 
   const html = `
@@ -11859,7 +12005,7 @@ function renderPaperPanel() {
           <input type="number" id="paperCount" min="1" max="200" value="${Math.min(20, totalPool || 20)}"> 题（不区分题型）
         </div>
         <div id="paperQuotaBox" class="paper-quota-box">
-          <div class="paper-quota-head-note">勾选参与组卷的题型，并设置各题型题量与每题分值；默认包含所选范围内所有可用题型。</div>
+          <div class="paper-quota-head-note">勾选参与组卷的题型，并设置各题型题量与每题分值；按题池中实际出现的题型列出，默认按类别分配满分 100 分。</div>
           ${quotaInputs}
           <div class="paper-quota-total" id="paperQuotaTotal"></div>
         </div>
@@ -11875,7 +12021,7 @@ function renderPaperPanel() {
           </select>
         </div>
         <div class="paper-inline"><label><input type="checkbox" id="paperCover" checked> 每个知识点至少抽 1 题（配额模式不生效）</label></div>
-        <div class="paper-inline"><label><input type="checkbox" id="paperShuffle"> 打乱题目顺序（默认按题型固定顺序：单选→多选/题组→填空→简答）</label></div>
+        <div class="paper-inline"><label><input type="checkbox" id="paperShuffle"> 打乱题目顺序（默认固定顺序：单选→判断→多选→共用选项→完型填空→填空→简答；其他主观题按名称排在后面）</label></div>
         <div class="paper-inline"><label><input type="checkbox" id="paperShuffleOpt" checked> 打乱选项顺序（单选题防背位置）</label></div>
       </div>
 
@@ -11923,15 +12069,15 @@ function paperGenerate() {
     cfg.quotas = {};
     cfg.scores = {};
     let bad = false;
-    PAPER_KINDS.forEach(k => {
-      const onEl = document.getElementById('paperOn_' + k.key);
-      if (!onEl || onEl.disabled || !onEl.checked) { cfg.quotas[k.key] = 0; return; }
-      const n = Math.max(0, Math.floor(Number((document.getElementById('paperQ_' + k.key) || {}).value) || 0));
+    paperPanelKinds.forEach((key, i) => {
+      const onEl = document.getElementById('paperOn_' + i);
+      if (!onEl || onEl.disabled || !onEl.checked) { cfg.quotas[key] = 0; return; }
+      const n = Math.max(0, Math.floor(Number((document.getElementById('paperQ_' + i) || {}).value) || 0));
       if (n < 1) { bad = true; return; }
-      cfg.quotas[k.key] = n;
-      let s = parseFloat((document.getElementById('paperS_' + k.key) || {}).value);
-      if (!isFinite(s) || s <= 0) s = paperKindScoreDefault(pool, k.key);
-      cfg.scores[k.key] = s;
+      cfg.quotas[key] = n;
+      let s = parseFloat((document.getElementById('paperS_' + i) || {}).value);
+      if (!isFinite(s) || s <= 0) s = paperKindScoreDefault(pool, key);
+      cfg.scores[key] = s;
     });
     if (bad) { toast('已勾选的题型，题量至少为 1', 'error'); return; }
     cfg.count = paperQuotaTotal(cfg);
@@ -11961,11 +12107,7 @@ function startPaper(items, cfg) {
   const list = items.map(x => {
     const kind = paperKindOf(x.q);
     let view = c.shuffleOptions ? paperShuffleView(x.q) : null;
-    let scoreOverride = 0;
-    if (c.scores && c.scores[kind] !== undefined && c.scores[kind] !== null) {
-      const sv = parseFloat(c.scores[kind]);
-      if (isFinite(sv) && sv > 0) scoreOverride = sv;
-    }
+    const scoreOverride = paperScoreForKind(c.scores, kind);
     if (scoreOverride > 0) view = Object.assign({}, view || x.q, { score: scoreOverride });
     return {
       type: x.type,
@@ -12285,13 +12427,15 @@ function paperPrintHtml(items, o) {
   const linesHtml = n => '<div class="pq-lines">' + Array.from({ length: n }).map(() => '<div class="ln"></div>').join('') + '</div>';
 
   const tagOf = q => {
-    if (q.type === 'choice') {
-      if (isSharedGroup(q)) return '共用选项题';
-      if (isClozeGroup(q)) return '完形填空';
-      if (q.judge) return '判断题';
-      return isMultiQuestion(q) ? '多选题' : '单选题';
-    }
-    return q.type === 'fill_blank' ? '填空题' : '简答题';
+    const kind = paperKindOf(q);
+    if (kind === 'shared') return '共用选项题';
+    if (kind === 'cloze') return '完形填空';
+    if (kind === 'judge') return '判断题';
+    if (kind === 'multi') return '多选题';
+    if (kind === 'single') return '单选题';
+    if (kind === 'fill') return '填空题';
+    if (kind === 'short') return '简答题';
+    return paperKindLabel(kind);
   };
 
   const optsHtml = (opts, cls, marks) => '<div class="' + (cls || 'pq-opts') + '">' + (opts || []).map((o2, i) => {

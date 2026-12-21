@@ -533,6 +533,7 @@ function buildJSONKPs(items, title, bindImage) {
       reviewEase: 1.8,
       reviewPasses: 0,
       imported: true,
+      drill: false,
       examHistory: []
     });
   });
