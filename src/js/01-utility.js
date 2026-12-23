@@ -185,6 +185,106 @@ function answerLettersOf(q, correctTexts) {
   }).filter(Boolean);
 }
 
+// 选项字母只作索引：展示答案时必须和选项原文成对，且按当前卷面顺序排列
+function optionLetterAt(i) {
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  return i >= 0 && i < letters.length ? letters[i] : String((i || 0) + 1);
+}
+
+// 单选题 / 多选题的正确选项下标，统一按当前 q.options 的顺序升序返回
+function choiceCorrectIndices(q) {
+  if (!q || q.type !== 'choice') return [];
+  const opts = (q.options || []).map(normOptionText).filter(Boolean);
+  if (!opts.length) return [];
+  if (isMultiQuestion(q)) {
+    const texts = multiAnswerTexts(q);
+    const out = [];
+    texts.forEach(t => {
+      const n = normalizeForMatch(t);
+      let i = opts.findIndex(o => normalizeForMatch(o) === n);
+      if (i < 0) i = opts.findIndex(o => normalizeForMatch(o).includes(n) || n.includes(normalizeForMatch(o)));
+      if (i >= 0 && !out.includes(i)) out.push(i);
+    });
+    return out.sort((a, b) => a - b);
+  }
+  const raw = String(q.answer || '').trim();
+  if (!raw) return [];
+  const norm = normalizeForMatch(normOptionText(raw));
+  let idx = opts.findIndex(o => normalizeForMatch(o) === norm);
+  if (idx < 0) {
+    const m = raw.match(/^[（(]?\s*([A-Za-z])(?![A-Za-z])/);
+    if (m) {
+      const i = m[1].toUpperCase().charCodeAt(0) - 65;
+      if (i >= 0 && i < opts.length) idx = i;
+    }
+  }
+  return idx >= 0 ? [idx] : [];
+}
+
+// 用户选中的选项下标：传入作答里的字母数组，按当前卷面顺序升序
+function choicePickedIndices(q, pickedLetters) {
+  const opts = (q && q.options) || [];
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const out = [];
+  (pickedLetters || []).forEach(L => {
+    const i = letters.indexOf(String(L || '').trim().toUpperCase());
+    if (i >= 0 && i < opts.length && !out.includes(i)) out.push(i);
+  });
+  return out.sort((a, b) => a - b);
+}
+
+// 选项下标 → "A．选项原文"，字母始终和原文绑定
+function choiceIndicesText(q, indices, sep) {
+  const opts = (q && q.options) || [];
+  const joiner = sep === undefined ? '、' : sep;
+  return (indices || []).map(i => {
+    const txt = normOptionText(opts[i] === undefined ? '' : opts[i]);
+    return optionLetterAt(i) + '．' + txt;
+  }).filter(s => !/^[A-Z]．$/.test(s)).join(joiner);
+}
+
+// 单选题 / 多选题的正确答案展示：按当前卷面顺序，字母 + 原文
+function choiceCorrectDisplay(q, sep) {
+  const idxs = choiceCorrectIndices(q);
+  if (idxs.length) return choiceIndicesText(q, idxs, sep);
+  return String((q && q.answer) || '');
+}
+
+// 共用选项题整组答案展示：每小题都带字母和共用选项原文
+function sharedChoiceDisplay(q, sep) {
+  const opts = ((q && q.options) || []).map(normOptionText);
+  const joiner = sep === undefined ? '；' : sep;
+  return ((q && q.subs) || []).map((s, i) => {
+    const idx = sharedSubAnswerIdx(q, s);
+    const no = s.subNo || ('(' + (i + 1) + ')');
+    return no + (idx >= 0 ? optionLetterAt(idx) + '．' + (opts[idx] || '') : '（未定）');
+  }).join(joiner);
+}
+
+// 完型填空整组答案展示：每个空带自己那组选项的字母和原文
+function clozeChoiceDisplay(q, sep) {
+  const joiner = sep === undefined ? '；' : sep;
+  return ((q && q.subs) || []).map((s, i) => {
+    const idx = clozeSubAnswerIdx(s);
+    const opts = ((s && s.options) || []).map(normOptionText);
+    const no = s.subNo || ('(' + (i + 1) + ')');
+    return no + (idx >= 0 ? optionLetterAt(idx) + '．' + (opts[idx] || '') : '（未定）');
+  }).join(joiner);
+}
+
+// 历史答卷只存一份精简的题目快照，避免后续改题库后旧记录对不上
+function reviewQuestionSnapshot(q) {
+  if (!q || typeof q !== 'object') return null;
+  const keys = ['id', 'type', 'originType', 'judge', 'multi', 'text', 'options', 'answer', 'explanation', 'knowledge', 'blanks', 'subs', 'parts', 'partsAnswers', 'lead', 'images', 'score', 'num', 'shared', 'kind'];
+  const out = {};
+  keys.forEach(k => {
+    if (q[k] === undefined) return;
+    try { out[k] = JSON.parse(JSON.stringify(q[k])); }
+    catch (e) { out[k] = q[k]; }
+  });
+  return out;
+}
+
 // ── 共用选项题：整组就是一道题 ──
 // 库里存成：一份共用选项 q.options + 若干小题 q.subs（每小题一个答案），
 // 这样抽取出来的题数与原文件一致，不会因为拆小题而多出几道。

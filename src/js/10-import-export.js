@@ -445,6 +445,14 @@ async function genOneKP(item, ki, total, imgs, label, depth, onChunk, onStage, s
     const result = await callOneKPQuestions(item.content, onChunk, subImgs, item.title, siblingTitles);
     const rawKPs = parseAIResult(result);
     const one = mergeKPsToOne(rawKPs, item.content, item.tags);
+    if (one) {
+      if (item.title) one.title = item.title;
+      if (item.topic) one.topic = item.topic;
+      if (item.topicLead) one.topicLead = item.topicLead;
+      if (item.topicOrder !== undefined) one.topicOrder = item.topicOrder;
+      if (item.standaloneQuestion) one.standaloneQuestion = item.standaloneQuestion;
+      if (Array.isArray(item.segmentIds)) one.segmentIds = item.segmentIds.slice();
+    }
     const checked = validateAndRepair(one ? [one] : []);
     if (!checked.kps || checked.kps.length === 0) {
       const err = new Error('这一条知识点没有生成合格题目（可能输出被截断或格式不对）');
@@ -979,6 +987,8 @@ function mergeProjectInto(target, srcProject) {
       return;
     }
     mapQRefs(srcKp, origKpId || local.id, local);
+    // 练习组自定义名跟着合并过来，但不覆盖本机已经改过的名字
+    if (!local.name && srcKp.name) local.name = srcKp.name;
     mergeProgressItem(local, {
       level: srcKp.currentLevel || 'choice',
       peak: srcKp._peakLevel || null,

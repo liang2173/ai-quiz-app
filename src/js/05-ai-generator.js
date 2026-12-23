@@ -5,6 +5,7 @@ const SYSTEM_PROMPT = `你是记忆刷题系统的出题器。用户每次只给
 
 ## 分工
 结构不由你决定：一条知识点出一组题。你只判断这条里有多少个可独立考查的要素，据此定题量；所有内容来自原文，一字不改。
+程序传给你的原文可能是从长段落或表格中切出的一段：题干用知识点主题补足语境，但不得补充原文没有的信息。
 
 ## 题量（按要素数，不按字数）
 - 一个事实（一句话定义、一个数值、一个名称）：1 道选择 + 1 道填空；原文本身是完整定义时再加 1 道简答。
@@ -109,6 +110,271 @@ const SPLIT_SYSTEM_PROMPT = `你是知识点整理器。请先读懂整块资料
 
 只输出合法 JSON，不要 markdown 代码块，格式如下：
 {"knowledge_points":[{"title":"知识点主题","content":"原文片段","tags":["可选：重点/不考/概念/分类"]}]}`;
+
+// ──────────────────────────────────────
+// 分句编号 + 只按编号分组：模型不改写原文，程序按编号从原文切片还原
+// ──────────────────────────────────────
+const SEGMENT_SPLIT_SYSTEM_PROMPT = `你是知识点整理器。用户会给出一块资料，每一句或每个表格行前面都带有程序编号 [S1]、[S2]……。你只能按这些编号归组，不能改写原文，也不需要输出原文内容；程序会按你给的编号从原资料中切出连续片段。
+
+## 唯一判断标准
+先通读整块资料，识别它实际在讲什么，再决定怎么分组。一条知识点 = 一个脱离上下文也能独立成问的核心，加上回答它必需的原句。
+拆分前逐条自检：只看 title 和 standalone_question，能向没读过原文的人发问吗？只读 content，能回答这个问题吗？相邻两条是在问不同问题，还是同一问题的碎片？同一核心的解释、补充、举例不拆；能各自成问的并列主题才分开。
+
+## 不同排版统一按语义处理（不按编号、句数或字数机械切）
+- 编号/引导句 + 并列项：小标题或引导句下用（1）（2）…、①②③、分号或项目符号列出的内容，如果共同回答同一个问题（同一概念的特征、分类依据、步骤、功能等），整组归成一条，不要逐项拆开。只有每个并列项各自又有定义、原因、展开，单独拿出来也能成问时，才分开。
+- 表格行：表头不单独成条，放 skip；每个术语行（同一术语占连续几行说明时可合在一起）通常是一条知识点。不同术语的行各自独立，除非它们共同构成同一对象的完整定义或属性清单。title 和 standalone_question 要带上术语和列的含义，避免离开表格后变成“它是什么”这种没头尾的问题。
+- 无编号长段落：按内在语义层次拆（概念、类型、原因、表现、影响、对策等）；只有话题确实换了、后一部分能独立成问时才切。不要按句数、逗号或字数平均切，也不要把同一层意思的解释拆散。
+- 多级编号/混合排版：编号层级只是线索，不是拆分依据。一个大编号下混有多个各自能独立成问的小主题就继续拆；几个小标题如果都在回答同一个问题就合并。
+- 共享引导句：同一主题共用的小标题/引导句放在 lead_segments；后面的知识点如果离开它就缺主语，就把共享主题写进各自的 title 和 standalone_question（如“在××主题下，……”），不要重复引用同一编号，也不要把无关段落拼进来补主语。
+
+## 编号与长度（硬性）
+1. 只能引用用户给出的编号，不能编造编号；不要把编号写进标题或问题里。
+2. 同一编号只能出现一次：要么放在某个主题的 lead_segments，要么放在某条知识点的 segments，要么放进 skip。
+3. 一条知识点的 segments 必须是原顺序中连续的一段编号（例如 S2、S3、S4），不能跳号；如果中间夹着不属于它的内容，就把它拆成两条，或把中间内容一起纳入（只要共同说明这个知识点）。
+4. 所有编号都要被覆盖：每个 [Sx] 要么在某个知识点的 segments 里，要么在某个主题的 lead_segments 里，要么在 skip 里并写明 reason。确实不是考点的单元才放进 skip：章节/小节标题、页码、图注、表头、老师提示/批注、过渡句、纯背景铺垫、重复解释。
+5. 每条知识点通常包含 1～4 个可考查要素，内容尽量控制在约 320 字以内；320 字是上限不是目标：先保证语义完整，超了再按能独立成问的子主题拆，不要为压字数把同一核心硬拆，也不要把多个核心硬塞进一条。
+
+## 字段要求
+- 主题 title：概括这个主题。
+- lead_segments：可选，主题的引导句/小标题编号（不含具体知识点时放这里）。
+- 知识点 title：用一句话说清这条考什么，必须脱离原文也能独立成立，不能写“（1）……”或残句；取自表格或长段落拆分的知识点要把术语和范围写全。
+- 知识点 standalone_question：不依赖上下文的完整问题，例如“某概念的定义是什么？”。不能写“它是什么”“下列哪项正确”这种离开原段落就不知道在问什么的问题。
+- tags：可选标签数组（如“重点”“不考”“概念”“分类”）。
+
+输出前自查：① 每个板块都处理到，所有编号只出现一次；② 每条都有独立可答的核心，不是同一句话的碎片；③ 表格按术语行、并列清单按同一问题归组、长段落按意义层次拆，三种排版都遵循同一判断标准；④ 每条 content 都是连续原文，没有改写或遗漏主语（缺主语的用 title / standalone_question 补足）。
+
+只输出合法 JSON，不要 markdown 代码块，格式如下：
+{
+  "topics": [
+    {
+      "title": "主题名",
+      "lead_segments": ["S1"],
+      "knowledge_points": [
+        {"title": "知识点标题", "segments": ["S2", "S3"], "standalone_question": "脱离上下文也能成立的问题", "tags": []}
+      ]
+    }
+  ],
+  "skip": [{"segments": ["S9"], "reason": "小节标题"}]
+}`;
+
+const SEG_MAX_LEN = 120;
+const SEG_KP_MAX_CHARS = 320;
+
+// 把一块资料切成带 ID、带原文位置的非空单元；只切不改字。
+// ID 连续但不包含单元之间的换行/空白，分组内容用原文 slice 还原。
+function splitTextSegments(text) {
+  const src = String(text == null ? '' : text);
+  if (!src.trim()) return [];
+  const MAX = SEG_MAX_LEN;
+  const segs = [];
+  const pushSpan = (a, b) => {
+    while (a < b && /\s/.test(src[a])) a++;
+    while (b > a && /\s/.test(src[b - 1])) b--;
+    if (b <= a) return;
+    if (b - a > MAX) {
+      let cut = -1;
+      const minCut = a + Math.floor(MAX * 0.45);
+      for (let i = Math.min(b - 1, a + MAX); i >= minCut; i--) {
+        if (/[，、；：,;:]/.test(src[i])) { cut = i + 1; break; }
+      }
+      if (cut <= a || cut >= b) cut = a + MAX;
+      if (cut > a && cut < b) { pushSpan(a, cut); pushSpan(cut, b); return; }
+    }
+    segs.push({ start: a, end: b });
+  };
+  const paraRe = /\n+/g;
+  let last = 0, pm;
+  const paras = [];
+  while ((pm = paraRe.exec(src))) {
+    if (pm.index > last) paras.push([last, pm.index]);
+    last = paraRe.lastIndex;
+  }
+  if (last < src.length) paras.push([last, src.length]);
+
+  paras.forEach(([ps, pe]) => {
+    if (!src.slice(ps, pe).trim()) return;
+    // 表格行（单元格用 | 分隔）整行作为一个单元，不按句号/分号切开，避免后半句丢掉行首术语
+    if (src.slice(ps, pe).includes(' | ')) {
+      pushSpan(ps, pe);
+      return;
+    }
+    const localCuts = new Set([ps, pe]);
+    for (let i = ps; i < pe; i++) {
+      if ('。！？；!?;'.indexOf(src[i]) >= 0) localCuts.add(i + 1);
+    }
+    const enumRe = /第[一二三四五六七八九十百]+[，、,.．]|[（(]\s*\d{1,2}\s*[）)]|\d{1,2}[、．.]|[①②③④⑤⑥⑦⑧⑨⑩]/g;
+    enumRe.lastIndex = ps;
+    let em;
+    while ((em = enumRe.exec(src))) {
+      if (em.index >= pe) break;
+      if (em.index <= ps) continue;
+      const before = src.slice(ps, em.index).replace(/\s+$/, '');
+      const prev = before ? before[before.length - 1] : '';
+      if (!before || /[：:。！？；!?;]/.test(prev)) localCuts.add(em.index);
+    }
+    const points = Array.from(localCuts).sort((x, y) => x - y);
+    for (let i = 0; i < points.length - 1; i++) {
+      if (points[i + 1] > points[i]) pushSpan(points[i], points[i + 1]);
+    }
+  });
+
+  segs.sort((x, y) => x.start - y.start);
+  return segs.map((r, i) => ({
+    id: 'S' + (i + 1),
+    text: src.slice(r.start, r.end),
+    start: r.start,
+    end: r.end
+  }));
+}
+
+function formatSegmentsForPrompt(segments) {
+  return (segments || []).map(s => '[' + s.id + '] ' + String(s.text || '').replace(/\s*\n+\s*/g, ' ')).join('\n');
+}
+
+// 程序可以安全跳过的结构单元（不含知识点的章节标题、页码等）
+function isAutoSkipSegmentText(text) {
+  const t = String(text == null ? '' : text)
+    .replace(/\*\*/g, '')
+    .replace(/^\[接上文[^\]]*\]\s*/, '')
+    .trim();
+  if (!t) return true;
+  if (/^#{1,4}\s+/.test(t)) return true;
+  if (/^第\s*\d+\s*页(?:\s*\/\s*共\s*\d+\s*页)?$/.test(t)) return true;
+  if (/^第[0-9一二三四五六七八九十百]+[章节](?:\s|[：:、])/.test(t) && t.length <= 40 && !/[。！？；!?;]/.test(t)) return true;
+  if (/^[（(]?[一二三四五六七八九十]+[）)、.．]\s*[^\n]{0,24}$/.test(t) && !/[。！？；，,：:]/.test(t)) return true;
+  return false;
+}
+
+// 解析并校验“按 ID 分组”的结果：未知 ID、重复引用、顺序错乱、跳号、长度不合理、漏句都会被拦下。
+function parseSegmentSplitResult(aiObj, segments, sourceText) {
+  const errors = [];
+  const segList = Array.isArray(segments) ? segments : [];
+  const src = String(sourceText == null ? '' : sourceText);
+  const byId = new Map();
+  segList.forEach((s, i) => byId.set(String(s.id).toUpperCase(), { seg: s, pos: i }));
+  const used = new Map();
+  const skipped = [];
+  const items = [];
+  const topics = [];
+  const normIds = (raw) => {
+    const arr = Array.isArray(raw) ? raw : (raw == null || raw === '' ? [] : String(raw).split(/[\s,，、]+/).filter(Boolean));
+    return arr.map(x => {
+      let v = x;
+      if (v && typeof v === 'object') v = v.id || v.segment || v.seg_id || v.segment_id || '';
+      return String(v == null ? '' : v).trim().replace(/^[\[\(（]|[\])）]$/g, '').toUpperCase();
+    }).filter(Boolean);
+  };
+  const claim = (id, where) => {
+    if (!byId.has(id)) { errors.push('未知编号 ' + id + '（' + where + '）'); return false; }
+    if (used.has(id)) { errors.push('编号 ' + id + ' 被重复引用（' + used.get(id) + ' / ' + where + '）'); return false; }
+    used.set(id, where);
+    return true;
+  };
+
+  let rawTopics = [];
+  if (Array.isArray(aiObj)) {
+    rawTopics = [{ title: '', knowledge_points: aiObj }];
+  } else if (aiObj && Array.isArray(aiObj.topics)) {
+    rawTopics = aiObj.topics;
+  } else if (aiObj && Array.isArray(aiObj.knowledge_topics)) {
+    rawTopics = aiObj.knowledge_topics;
+  } else if (aiObj && (aiObj.knowledge_points || aiObj.knowledgePoints || aiObj.items)) {
+    rawTopics = [{ title: aiObj.topic || aiObj.title || '', knowledge_points: aiObj.knowledge_points || aiObj.knowledgePoints || aiObj.items }];
+  }
+  if (!rawTopics.length) errors.push('没有解析到 topics 或 knowledge_points');
+
+  let prevKpLastPos = -1;
+  rawTopics.forEach((rt, ti) => {
+    if (!rt || typeof rt !== 'object') { errors.push('第' + (ti + 1) + '个主题格式不对'); return; }
+    const topicTitle = String(rt.title || rt.topic || rt.name || '').trim() || ('第' + (ti + 1) + '个主题');
+    const leadIds = normIds(rt.lead_segments || rt.leadSegments || rt.lead || []);
+    leadIds.forEach(id => claim(id, '主题引导句'));
+    const leadPositions = leadIds.map(id => byId.get(id)).filter(Boolean).sort((a, b) => a.pos - b.pos);
+    let leadText = '';
+    if (leadPositions.length) {
+      const contiguous = leadPositions.every((x, i) => i === 0 || x.pos === leadPositions[i - 1].pos + 1);
+      if (contiguous) leadText = src.slice(leadPositions[0].seg.start, leadPositions[leadPositions.length - 1].seg.end).trim();
+      else leadText = leadPositions.map(x => x.seg.text).join('\n');
+    }
+    const rawKps = Array.isArray(rt.knowledge_points) ? rt.knowledge_points :
+      (Array.isArray(rt.knowledgePoints) ? rt.knowledgePoints :
+      (Array.isArray(rt.items) ? rt.items : []));
+    if (!rawKps.length) { errors.push('主题「' + topicTitle + '」下没有知识点'); return; }
+    const topicKps = [];
+    rawKps.forEach((rk, ki) => {
+      const label = '主题「' + topicTitle + '」第' + (ki + 1) + '个知识点';
+      if (!rk || typeof rk !== 'object') { errors.push(label + '格式不对'); return; }
+      const ids = normIds(rk.segments || rk.segment_ids || rk.segmentIds || rk.ids || []);
+      if (!ids.length) { errors.push(label + '缺少 segments 编号'); return; }
+      const positions = [];
+      ids.forEach(id => {
+        if (!byId.has(id)) { errors.push('未知编号 ' + id + '（' + label + '）'); return; }
+        positions.push(byId.get(id).pos);
+      });
+      ids.forEach(id => { if (byId.has(id)) claim(id, label); });
+      if (positions.length !== ids.length) return;
+      let okOrder = true;
+      for (let i = 1; i < positions.length; i++) {
+        if (positions[i] <= positions[i - 1]) {
+          errors.push(label + '的编号未按原文顺序：' + ids.join('、'));
+          okOrder = false;
+          break;
+        }
+        if (positions[i] !== positions[i - 1] + 1) {
+          errors.push(label + '的编号不连续：' + ids[i - 1] + ' 与 ' + ids[i] + ' 之间跳号');
+          okOrder = false;
+        }
+      }
+      if (!okOrder) return;
+      if (positions[0] <= prevKpLastPos) {
+        errors.push(label + '在原文中的位置早于上一条知识点，请按原文顺序输出');
+        return;
+      }
+      const first = segList[positions[0]], lastSeg = segList[positions[positions.length - 1]];
+      const content = src.slice(first.start, lastSeg.end).trim();
+      const effLen = content.replace(/\*\*/g, '').replace(/\s+/g, '').length;
+      if (effLen < 6) { errors.push(label + '内容过短（' + effLen + ' 字）'); return; }
+      if (effLen > SEG_KP_MAX_CHARS) { errors.push(label + '内容过长（' + effLen + ' 字，超过 ' + SEG_KP_MAX_CHARS + ' 字），请继续拆分'); return; }
+      const title = String(rk.title || rk.topic || rk.name || '').trim() || (content.slice(0, 24) + (content.length > 24 ? '…' : ''));
+      const sq = String(rk.standalone_question || rk.standaloneQuestion || rk.question || '').trim() || ('请说明：' + title);
+      const tags = Array.isArray(rk.tags) ? rk.tags.map(t => String(t).trim()).filter(Boolean) : [];
+      const kp = { title, content, tags, topic: topicTitle, topicOrder: ti, topicLead: leadText, standaloneQuestion: sq, segmentIds: ids.slice() };
+      prevKpLastPos = positions[positions.length - 1];
+      topicKps.push(kp);
+      items.push(kp);
+    });
+    if (topicKps.length) topics.push({ title: topicTitle, leadIds, leadText, kps: topicKps });
+  });
+
+  const rawSkip = aiObj && (Array.isArray(aiObj.skip) ? aiObj.skip : (Array.isArray(aiObj.skipped) ? aiObj.skipped : [])) || [];
+  rawSkip.forEach(sk => {
+    if (!sk) return;
+    const rawSeg = (typeof sk === 'object') ? (sk.segments || sk.segment_ids || sk.segmentIds || sk.ids || sk.id || '') : sk;
+    const ids = normIds(rawSeg);
+    const reason = String((typeof sk === 'object' && (sk.reason || sk.why)) || '非考点').trim() || '非考点';
+    ids.forEach(id => { if (claim(id, 'skip')) skipped.push({ id, reason }); });
+  });
+
+  const autoSkipped = [];
+  for (const [id, info] of byId.entries()) {
+    if (used.has(id)) continue;
+    if (isAutoSkipSegmentText(info.seg.text)) {
+      used.set(id, '程序自动跳过');
+      autoSkipped.push({ id, text: info.seg.text, reason: '结构标题/页码/版式标记' });
+    } else {
+      errors.push('漏掉编号 ' + id + '（' + String(info.seg.text).slice(0, 18) + '）');
+    }
+  }
+  if (!items.length) errors.push('没有解析到任何合格知识点');
+  return {
+    ok: errors.length === 0,
+    errors,
+    topics,
+    items,
+    skipped: skipped.concat(autoSkipped),
+    stats: { segments: segList.length, topics: topics.length, knowledgePoints: items.length, skipped: skipped.length + autoSkipped.length, autoSkipped: autoSkipped.length }
+  };
+}
 
 function parseSplitResult(aiObj) {
   const rawList = Array.isArray(aiObj) ? aiObj
@@ -440,43 +706,59 @@ async function callDeepSeekAPI(userText, onChunk, images) {
   }
 }
 
-// 阶段 1：只让模型拆知识点清单，不生成题目
+// 阶段 1：先把原文切成带编号的句段，模型只输出编号分组；程序按编号还原并校验
 async function callSplitKnowledgePoints(userText, onChunk) {
   if (!settings.apiKey) throw new Error('请先在「设置」页填写 API Key');
   const model = settings.model || 'deepseek-chat';
-  const { content, raw, finishReason } = await streamChatCompletion({
-    model,
-    messages: [
-      { role: 'system', content: SPLIT_SYSTEM_PROMPT },
-      { role: 'user', content: `请把以下资料拆成知识点：\n\n${userText}` }
-    ],
-    temperature: 0.2,
-    max_tokens: 2048,
-    response_format: { type: 'json_object' },
-    stream: true
-  }, onChunk);
-  if (!content || !content.trim()) {
-    const err = new Error(`拆分知识点返回空内容${finishReason ? '（finish_reason: ' + finishReason + '）' : ''}`);
-    err.retryable = true;
-    err.finishReason = finishReason || '';
+  const cleanText = String(userText || '').replace(/^\[接上文[^\]]*\]\s*/, '');
+  const segments = splitTextSegments(cleanText);
+  if (!segments.length) {
+    const err = new Error('拆分知识点失败：资料中没有可识别的句段');
+    err.retryable = false;
     throw err;
   }
-  let obj;
-  try {
-    obj = safeParseJSON(content, raw);
-  } catch (e) {
-    e.apiParseError = true;
-    e.finishReason = finishReason || e.finishReason || '';
-    throw e;
+  const baseMsg = `请按编号把以下资料拆成知识点（只能引用每行前面的编号，不要自己改写或输出原文）：\n\n${formatSegmentsForPrompt(segments)}`;
+  let correction = '';
+  let lastErr = null;
+  // 分组没通过原文校验时，把具体错误反馈给模型修正一次；仍失败再交由上层拆小重试
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const userMsg = baseMsg + (correction ? '\n\n' + correction : '');
+    const { content, raw, finishReason } = await streamChatCompletion({
+      model,
+      messages: [
+        { role: 'system', content: SEGMENT_SPLIT_SYSTEM_PROMPT },
+        { role: 'user', content: userMsg }
+      ],
+      temperature: 0.2,
+      max_tokens: 4096,
+      response_format: { type: 'json_object' },
+      stream: true
+    }, onChunk);
+    if (!content || !content.trim()) {
+      const err = new Error(`拆分知识点返回空内容${finishReason ? '（' + finishReason + '）' : ''}`);
+      err.retryable = true;
+      err.finishReason = finishReason || '';
+      throw err;
+    }
+    let obj;
+    try {
+      obj = safeParseJSON(content, raw);
+    } catch (e) {
+      e.apiParseError = true;
+      e.finishReason = finishReason || e.finishReason || '';
+      throw e;
+    }
+    const parsed = parseSegmentSplitResult(obj, segments, cleanText);
+    if (parsed.ok) return parsed.items;
+    lastErr = new Error('拆分结果未通过原文校验：' + parsed.errors.slice(0, 4).join('；'));
+    lastErr.retryable = true;
+    lastErr.finishReason = finishReason || '';
+    lastErr.splitErrors = parsed.errors;
+    correction = '你上一次的分组没有通过程序校验，错误如下：\n- ' + parsed.errors.slice(0, 8).join('\n- ') +
+      '\n请只修正分组后重新输出完整 JSON：只能使用上面给出的编号，所有编号恰好出现一次，' +
+      '每条知识点的 segments 按原文顺序连续且内容不超过 ' + SEG_KP_MAX_CHARS + ' 字；不要解释，不要输出原文。';
   }
-  const list = parseSplitResult(obj);
-  if (!list.length) {
-    const err = new Error('拆分知识点返回的 JSON 里没有知识点');
-    err.retryable = true;
-    err.finishReason = finishReason || '';
-    throw err;
-  }
-  return list;
+  throw lastErr;
 }
 
 // 阶段 2：只给一条知识点出题，复用原来的完整出题提示词
@@ -661,6 +943,9 @@ function parseAIResult(aiResult) {
       id: uid(),
       content: raw.content || '',
       tags: raw.tags || [],
+      title: raw.title ? String(raw.title).trim() : '',
+      topic: raw.topic ? String(raw.topic).trim() : '',
+      standaloneQuestion: (raw.standalone_question || raw.standaloneQuestion) ? String(raw.standalone_question || raw.standaloneQuestion).trim() : '',
       questions: {
         choice: (raw.questions?.choice || []).map(q => ({ id: uid(), type: 'choice', text: q.text, options: q.options, answer: q.answer, explanation: q.explanation || '', streak: 0, understandOnly: false })),
         fill_blank: (raw.questions?.fill_blank || []).map(q => ({ id: uid(), type: 'fill_blank', text: q.text, answer: q.answer, explanation: q.explanation || '', blanks: q.blanks || null, streak: 0, understandOnly: false })),

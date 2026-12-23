@@ -403,7 +403,7 @@ function paperPoolOf(p, scopeKeys) {
       if (!q) return;
       let kpId = s.kind === 'fav' ? (x.kpId || '') : s.kp.id;
       const kp = kpById.get(kpId);
-      const kpTitle = kp ? (kp.content || '') : '';
+      const kpTitle = kp ? kpDisplayTitle(kp, '') : '';
       // 同一道题可能既在原练习组又在收藏夹里：按 kpId|题id 去重，不能双倍计权重
       if (q.id) {
         const dk = kpId + '|' + q.id;
@@ -634,7 +634,7 @@ function renderPaperPanel() {
     }
     return `<label class="paper-scope-row">
       <input type="checkbox" data-kp="${escapeHtml(s.key)}" ${sel.has(s.key) ? 'checked' : ''} onclick="paperSelClick(${jsStr(s.key)}, this.checked)">
-      <span class="paper-scope-name">${s.drill ? '🎯' : '📘'} ${escapeHtml(s.kp.content || '未命名')}</span>
+      <span class="paper-scope-name">${s.drill ? '🎯' : '📘'} ${escapeHtml(kpDisplayTitle(s.kp, '未命名'))}</span>
       <span class="paper-scope-meta">${badges}</span>
     </label>`;
   };
@@ -783,7 +783,7 @@ function paperGenerate() {
 
 // ── 开考 ──
 
-function startPaper(items, cfg) {
+function startPaper(items, cfg, opts) {
   if (!items || !items.length) { toast('没有抽到题', 'error'); return; }
   if (typeof examIsActive === 'function' && examIsActive() && !confirm('当前有一场考试还没交卷，开始新卷会放弃它。是否继续？')) return;
   if (drillState && drillHasProgress(drillState)) drillSaveProgress();
@@ -791,6 +791,8 @@ function startPaper(items, cfg) {
   if (examState && examState.timer) clearInterval(examState.timer);
 
   const c = cfg || {};
+  const o = opts || {};
+  const title = o.title || c.title || paperDefaultTitle();
   const list = items.map(x => {
     const kind = paperKindOf(x.q);
     let view = c.shuffleOptions ? paperShuffleView(x.q) : null;
@@ -806,11 +808,22 @@ function startPaper(items, cfg) {
       scoreOverride
     };
   });
+  const snaps = Object.assign({}, o.snaps || {});
+  items.forEach(x => {
+    if (x.q && x.q.id && !snaps[x.q.id]) {
+      const snap = reviewQuestionSnapshot(x.q);
+      if (snap) snaps[x.q.id] = snap;
+    }
+  });
+  const cfgCopy = JSON.parse(JSON.stringify(c));
+  cfgCopy.title = title;
   const paper = {
-    id: uid(),
+    id: o.paperId || uid(),
     at: Date.now(),
-    title: c.title || paperDefaultTitle(),
-    cfg: JSON.parse(JSON.stringify(c)),
+    title,
+    cfg: cfgCopy,
+    attemptId: uid(),
+    snaps,
     items: items.map(x => ({ qid: x.q.id, kpId: x.kpId, type: x.type }))
   };
 
@@ -819,6 +832,7 @@ function startPaper(items, cfg) {
     list,
     idx: 0,
     answers: {},
+    attemptId: paper.attemptId,
     startedAt: Date.now(),
     elapsedMs: 0,
     submitted: false,
@@ -891,6 +905,8 @@ function paperDraftFromState(st, now) {
     limitMs: st.limitMs || 0,
     elapsedMs: Math.round(examElapsedMs(st, t)),
     cfg: JSON.parse(JSON.stringify(st.paper.cfg || {})),
+    attemptId: st.paper.attemptId || st.attemptId || uid(),
+    snaps: JSON.parse(JSON.stringify(st.paper.snaps || {})),
     items: (st.list || []).map(x => ({
       qid: x.q.id,
       kpId: x.kpId,
@@ -982,11 +998,20 @@ function paperResumeDraft(draftId) {
   drillState = null;
   if (examState && examState.timer) clearInterval(examState.timer);
   const idx = Math.min(Math.max(0, Number(d.idx) || 0), list.length - 1);
+  const attemptId = d.attemptId || uid();
+  const snaps = Object.assign({}, d.snaps || {});
+  list.forEach(x => {
+    if (x.q && x.q.id && !snaps[x.q.id]) {
+      const snap = reviewQuestionSnapshot(x.q);
+      if (snap) snaps[x.q.id] = snap;
+    }
+  });
   examState = {
     kpId: null,
     list,
     idx,
     answers: d.answers && typeof d.answers === 'object' ? d.answers : {},
+    attemptId,
     startedAt: Date.now(),
     elapsedMs: Number(d.elapsedMs) || 0,
     submitted: false,
@@ -998,6 +1023,8 @@ function paperResumeDraft(draftId) {
       at: d.at || Date.now(),
       title: d.title || cfg.title || paperDefaultTitle(),
       cfg,
+      attemptId,
+      snaps,
       items: list.map(x => ({ qid: x.q.id, kpId: x.kpId, type: x.type }))
     }
   };
@@ -1022,27 +1049,80 @@ function paperDiscardDraft(draftId) {
   toast('已放弃随机卷草稿', 'info');
 }
 
-// 交卷后把这份卷子的成绩写进存档（主观题自评后也再调一次）
+// 一份卷子可以留下多次作答记录；旧版只有摘要的记录自动补成一条“旧记录”
+const PAPER_ATTEMPT_MAX = 10;
+
+function paperAttemptsOf(rec) {
+  if (!rec) return [];
+  if (Array.isArray(rec.attempts) && rec.attempts.length) return rec.attempts;
+  if (rec.at) {
+    return [{
+      id: 'legacy:' + (rec.id || ''),
+      at: rec.at,
+      seconds: rec.seconds || 0,
+      full: rec.full || 0,
+      score: rec.score || 0,
+      selfPending: rec.selfPending || 0,
+      legacy: true,
+      rows: null
+    }];
+  }
+  return [];
+}
+
+// 交卷后把本次作答写进这份卷子的作答记录（主观题自评后也再调一次，同一 attempt 覆盖更新）
 function paperSaveResult(paper, res) {
   const list = paperList();
-  const items = (paper.items || []).map((it, i) => {
-    const r = res.rows[i];
-    const tier = r ? (r.selfTier || (r.sc && r.sc.tier) || '') : '';
-    return Object.assign({}, it, { tier });
+  let rec = list.find(x => x.id === paper.id);
+  const hadLegacy = !!(rec && (!Array.isArray(rec.attempts) || !rec.attempts.length) && rec.at);
+  if (!rec) {
+    rec = {
+      id: paper.id,
+      title: paper.title || (paper.cfg && paper.cfg.title) || '随机组卷',
+      cfg: JSON.parse(JSON.stringify(paper.cfg || {})),
+      snaps: {},
+      attempts: [],
+      at: res.at,
+      seconds: res.seconds,
+      items: []
+    };
+    list.unshift(rec);
+  }
+  // 改名后的卷名不能被旧 cfg.title 覆盖；旧记录没有 attempts 时先把摘要保留下来
+  if (hadLegacy) rec.attempts = paperAttemptsOf(rec);
+  else if (!Array.isArray(rec.attempts)) rec.attempts = [];
+  rec.title = paper.title || rec.title || (rec.cfg && rec.cfg.title) || '随机组卷';
+  rec.cfg = Object.assign({}, rec.cfg || {}, paper.cfg || {}, { title: rec.title });
+  rec.snaps = rec.snaps && typeof rec.snaps === 'object' ? rec.snaps : {};
+  Object.keys(paper.snaps || {}).forEach(qid => {
+    if (!rec.snaps[qid]) rec.snaps[qid] = paper.snaps[qid];
   });
-  const rec = {
-    id: paper.id,
-    title: paper.title || (paper.cfg && paper.cfg.title) || '随机组卷',
+  const rows = attemptRowsFromResult(res);
+  const items = rows.map(r => ({ qid: r.qid, kpId: r.kpId, type: r.type, tier: attemptRowTier(r) }));
+  const attempt = {
+    id: res.attemptId || paper.attemptId || uid(),
     at: res.at,
     seconds: res.seconds,
-    cfg: paper.cfg || {},
-    items,
     full: res.totalFull,
     score: examResultScore(res),
-    selfPending: res.rows.filter(r => !r.sc.auto && !r.selfTier).length
+    selfPending: res.rows.filter(r => !r.sc.auto && !r.selfTier).length,
+    rows
   };
-  const i = list.findIndex(x => x.id === paper.id);
-  if (i >= 0) list[i] = rec; else list.unshift(rec);
+  const atts = rec.attempts || [];
+  const idx = atts.findIndex(a => a && a.id === attempt.id);
+  if (idx >= 0) atts[idx] = attempt; else atts.unshift(attempt);
+  rec.attempts = atts.slice(0, PAPER_ATTEMPT_MAX);
+  const latest = rec.attempts[0];
+  rec.at = latest.at;
+  rec.seconds = latest.seconds;
+  rec.full = latest.full;
+  rec.score = latest.score;
+  rec.selfPending = latest.selfPending;
+  rec.items = items;
+  // 清理已经不在任何作答记录里的题目快照
+  const alive = new Set();
+  rec.attempts.forEach(a => (a.rows || []).forEach(r => { if (r.qid) alive.add(r.qid); }));
+  Object.keys(rec.snaps).forEach(qid => { if (!alive.has(qid)) delete rec.snaps[qid]; });
   while (list.length > 20) list.pop();
 }
 
@@ -1069,15 +1149,21 @@ function paperHistShow(on) {
 
 // ── 卷子记录 ──
 
+let paperHistExpanded = {};
+
+function paperToggleAttempts(id) {
+  paperHistExpanded[id] = !paperHistExpanded[id];
+  renderPaperHist();
+}
+
 function renderPaperHist() {
   const card = document.getElementById('paperHistCard');
   const box = document.getElementById('paperHistList');
   if (!card || !box) return;
-  const list = paperList().slice().sort((a, b) => b.at - a.at);
+  const list = paperList().slice().sort((a, b) => (b.at || 0) - (a.at || 0));
   const drafts = paperDraftsOf(proj()).slice().sort((a, b) => (b.updatedAt || b.at || 0) - (a.updatedAt || a.at || 0));
   const draftsHtml = drafts.map(draft => {
-    const dd = new Date(draft.updatedAt || draft.at || Date.now());
-    const dwhen = (dd.getMonth() + 1) + '月' + dd.getDate() + '日 ' + String(dd.getHours()).padStart(2, '0') + ':' + String(dd.getMinutes()).padStart(2, '0');
+    const dwhen = examDateTime(draft.updatedAt || draft.at || Date.now());
     let done = 0;
     draft.items.forEach(it => {
       const hit = paperFindQuestion(it.qid);
@@ -1087,7 +1173,8 @@ function renderPaperHist() {
     const did = jsStr(draft.id);
     return `<div class="paper-hist-row paper-draft-row">
       <div class="paper-hist-main">
-        <strong>${escapeHtml(draft.title || (draft.cfg && draft.cfg.title) || '随机组卷')}</strong>
+        <div class="paper-hist-title-line"><strong>${escapeHtml(draft.title || (draft.cfg && draft.cfg.title) || '随机组卷')}</strong>
+          <button class="btn btn-sm btn-ghost" onclick="paperRenamePrompt(${did})" title="重命名这份卷子">✎ 改名</button></div>
         <span class="paper-hist-meta">未交卷草稿 · 最后作答 ${dwhen} · 已答 ${done} / ${draft.items.length} 题 · ${paperDraftTimeText(draft)}</span>
       </div>
       <div class="btn-row">
@@ -1099,42 +1186,137 @@ function renderPaperHist() {
   if (!list.length && !draftsHtml) { card.style.display = 'none'; return; }
   card.style.display = '';
   box.innerHTML = draftsHtml + list.map(r => {
-    const d = new Date(r.at);
-    const when = (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-    const n = (r.items || []).length;
-    const bad = (r.items || []).filter(it => it.tier === 'wrong' || it.tier === 'partial').length;
+    const when = examDateTime(r.at);
+    const atts = paperAttemptsOf(r);
+    const latest = atts[0] || null;
+    const latestRows = latest && Array.isArray(latest.rows) ? latest.rows : null;
+    const n = latestRows ? latestRows.length : (r.items || []).length;
+    const bad = latestRows
+      ? attemptBadCount(latest)
+      : (r.items || []).filter(it => it.tier === 'wrong' || it.tier === 'partial').length;
+    const rid = jsStr(r.id);
+    const title = escapeHtml(r.title || (r.cfg && r.cfg.title) || '随机组卷');
+    const attemptsHtml = (atts.length > 1 && paperHistExpanded[r.id]) ? `<div class="paper-attempts">
+      ${atts.map((a, ai) => {
+        const hasRows = Array.isArray(a.rows) && a.rows.length;
+        const abad = hasRows ? attemptBadCount(a) : 0;
+        return `<div class="paper-attempt-row">
+          <span class="paper-attempt-label">第 ${atts.length - ai} 次</span>
+          <span>${examDateTime(a.at)}</span>
+          <span><strong>${fmtScore(a.score)}</strong> / ${fmtScore(a.full)} 分</span>
+          <span>用时 ${examFmtTime(a.seconds || 0)}</span>
+          ${hasRows ? `<span>错/没全对 ${abad} 题</span>` : '<span style="color:var(--text-muted);">旧版记录（无逐题作答）</span>'}
+          <span class="btn-row" style="margin:0;display:inline-flex;gap:6px;">
+            ${hasRows ? `<button class="btn btn-sm btn-ghost" onclick="paperViewAttempt(${rid},${jsStr(a.id)})">查看答卷</button>` : ''}
+            ${hasRows && abad ? `<button class="btn btn-sm btn-ghost" onclick="paperRetry(${rid},true,${jsStr(a.id)})">只重做错的（${abad}）</button>` : ''}
+          </span>
+        </div>`;
+      }).join('')}
+    </div>` : '';
     return `<div class="paper-hist-row">
       <div class="paper-hist-main">
-        <strong>${escapeHtml(r.title || (r.cfg && r.cfg.title) || '随机组卷')}</strong>
-        <span class="paper-hist-meta">${when} · ${n} 题 · ${fmtScore(r.score)} / ${fmtScore(r.full)} 分 · 用时 ${examFmtTime(r.seconds || 0)}${bad ? ' · 错 ' + bad : ''}</span>
+        <div class="paper-hist-title-line">
+          <strong>${title}</strong>
+          <button class="btn btn-sm btn-ghost" onclick="paperRenamePrompt(${rid})" title="重命名这份卷子">✎ 改名</button>
+        </div>
+        <span class="paper-hist-meta">${when} · ${n} 题 · ${fmtScore(r.score)} / ${fmtScore(r.full)} 分 · 用时 ${examFmtTime(r.seconds || 0)}${bad ? ' · 错/没全对 ' + bad : ''}${atts.length > 1 ? ' · 共 ' + atts.length + ' 次作答' : ''}</span>
+        ${attemptsHtml}
       </div>
       <div class="btn-row">
-        <button class="btn btn-sm" onclick="paperRetry(${jsStr(r.id)},false)" title="按这份卷子的题再考一遍">🔁 重做整卷</button>
-        ${bad ? `<button class="btn btn-sm btn-ghost" onclick="paperRetry(${jsStr(r.id)},true)" title="只考这份卷子里做错或没全对的题">🎯 只重做错的</button>` : ''}
-        <button class="btn btn-sm btn-ghost" onclick="paperDelete(${jsStr(r.id)})" title="删掉这条记录">🗑</button>
+        ${latestRows ? `<button class="btn btn-sm btn-primary" onclick="paperViewAttempt(${rid},${jsStr(latest.id)})" title="回看最近一次作答的题目、你的作答和解析">📄 查看答卷</button>` : ''}
+        ${atts.length > 1 ? `<button class="btn btn-sm btn-ghost" onclick="paperToggleAttempts(${rid})" title="展开这份卷子的历次作答">📜 作答记录（${atts.length}）</button>` : ''}
+        <button class="btn btn-sm" onclick="paperRetry(${rid},false)" title="按这份卷子的题再考一遍（保留之前的作答记录）">🔁 重做整卷</button>
+        ${bad ? `<button class="btn btn-sm btn-ghost" onclick="paperRetry(${rid},true)" title="只考最近一次做错或没全对的题">🎯 只重做错的</button>` : ''}
+        <button class="btn btn-sm btn-ghost" onclick="paperDelete(${rid})" title="删掉这份卷子及其全部作答记录">🗑</button>
       </div>
     </div>`;
   }).join('');
 }
 
-function paperRetry(id, onlyWrong) {
+function paperViewAttempt(paperId, attemptId) {
+  const rec = paperList().find(x => x.id === paperId);
+  if (!rec) return;
+  const atts = paperAttemptsOf(rec);
+  const idx = atts.findIndex(a => a && a.id === attemptId);
+  if (idx < 0) return;
+  const a = atts[idx];
+  if (!Array.isArray(a.rows) || !a.rows.length) {
+    toast('这条旧记录只保存了成绩，没有保存逐题作答', 'info');
+    return;
+  }
+  const bad = attemptBadCount(a);
+  openAttemptReview(a, rec.snaps || {}, {
+    title: (rec.title || (rec.cfg && rec.cfg.title) || '随机组卷') + ' · 第 ' + (atts.length - idx) + ' 次',
+    retryHtml: bad ? `<button class="btn btn-sm btn-primary" onclick="closeAttemptReview();paperRetry(${jsStr(rec.id)},true,${jsStr(a.id)})">🎯 只重做错的（${bad} 题）</button>` : ''
+  });
+}
+
+function paperRenamePrompt(id) {
+  const p = proj();
+  const rec = paperList().find(x => x.id === id);
+  const draft = paperDraftsOf(p).find(d => d.id === id);
+  if (!rec && !draft) return;
+  const cur = (rec && (rec.title || (rec.cfg && rec.cfg.title))) || (draft && (draft.title || (draft.cfg && draft.cfg.title))) || '随机组卷';
+  const v = prompt('重命名这份卷子（留空不会保存）：', cur);
+  if (v === null) return;
+  const clean = String(v).trim().slice(0, 60);
+  if (!clean) { toast('名称不能为空', 'warn'); return; }
+  if (clean === cur) return;
+  if (rec) {
+    rec.title = clean;
+    rec.cfg = Object.assign({}, rec.cfg || {}, { title: clean });
+  }
+  if (draft) {
+    draft.title = clean;
+    draft.cfg = Object.assign({}, draft.cfg || {}, { title: clean });
+  }
+  if (examState && examState.paper && examState.paper.id === id) {
+    examState.paper.title = clean;
+    examState.paper.cfg = Object.assign({}, examState.paper.cfg || {}, { title: clean });
+    const head = document.querySelector('#examHead .exam-kp-name');
+    if (head) head.textContent = '🎲 ' + clean;
+    if (examState.submitted && typeof renderExamResult === 'function') renderExamResult();
+  }
+  saveData(data);
+  renderPaperHist();
+  toast('已重命名为「' + clean + '」', 'success');
+}
+
+function paperRetry(id, onlyWrong, attemptId) {
   const rec = paperList().find(x => x.id === id);
   if (!rec) return;
+  const atts = paperAttemptsOf(rec);
+  const attempt = attemptId ? atts.find(a => a && a.id === attemptId) : atts[0];
+  const sourceRows = attempt && Array.isArray(attempt.rows) ? attempt.rows : null;
   const items = [];
   let missing = 0;
-  (rec.items || []).forEach(it => {
-    if (onlyWrong && !(it.tier === 'wrong' || it.tier === 'partial')) return;
-    const hit = paperFindQuestion(it.qid);
-    if (!hit) { missing++; return; }
-    items.push(hit);
-  });
+  if (sourceRows) {
+    sourceRows.forEach(row => {
+      if (onlyWrong && !(attemptRowTier(row) === 'wrong' || attemptRowTier(row) === 'partial')) return;
+      const hit = paperFindQuestion(row.qid);
+      if (!hit) { missing++; return; }
+      items.push(hit);
+    });
+  } else {
+    (rec.items || []).forEach(it => {
+      if (onlyWrong && !(it.tier === 'wrong' || it.tier === 'partial')) return;
+      const hit = paperFindQuestion(it.qid);
+      if (!hit) { missing++; return; }
+      items.push(hit);
+    });
+  }
   if (!items.length) {
     toast(onlyWrong ? '这份卷子没有做错或没全对的题' : '原题已经不在题库里了，可能重新导入过', 'error');
     return;
   }
   if (missing) toast(`有 ${missing} 道题已不在题库里，已跳过`, 'warn');
   if (!paperCanStartNewDraft()) return;
-  startPaper(items, Object.assign({}, rec.cfg, { scope: null }));
+  const title = rec.title || (rec.cfg && rec.cfg.title) || '随机组卷';
+  startPaper(items, Object.assign({}, rec.cfg || {}, { scope: null, title }), {
+    paperId: rec.id,
+    title,
+    snaps: rec.snaps || {}
+  });
 }
 
 function paperDelete(id) {
@@ -1194,17 +1376,7 @@ function paperPrintHtml(items, o) {
   // 答案版里标记正确选项（题组类共用选项没法统一标，交给题下参考答案说明）
   const optMarksOf = q => {
     if (!withAns || !q || q.type !== 'choice' || isSharedGroup(q) || isClozeGroup(q)) return null;
-    const opts = (q.options || []).map(normOptionText);
-    let texts = [];
-    if (isMultiQuestion(q)) {
-      texts = multiAnswerTexts(q).map(normOptionText);
-    } else {
-      const raw = String(q.answer || '').trim();
-      let t = normOptionText(raw);
-      if (opts.indexOf(t) < 0 && /^[A-Z]$/.test(raw.toUpperCase())) t = opts[raw.toUpperCase().charCodeAt(0) - 65] || '';
-      if (t) texts = [t];
-    }
-    return texts.filter(Boolean);
+    return choiceCorrectIndices(q).map(i => normOptionText((q.options || [])[i])).filter(Boolean);
   };
 
   const qHtml = (it, no) => {
@@ -1249,18 +1421,7 @@ function paperPrintHtml(items, o) {
   };
 
   const choiceAnswer = q => {
-    const opts = (q.options || []).map(normOptionText);
-    if (isMultiQuestion(q)) {
-      const texts = multiAnswerTexts(q);
-      const ls = answerLettersOf(q, texts);
-      if (ls.length) return ls.map((L, i) => L + '．' + esc(texts[i])).join('　');
-      return esc(q.answer || '');
-    }
-    const raw = String(q.answer || '').trim();
-    let idx = opts.indexOf(normOptionText(raw));
-    if (idx < 0 && /^[A-Z]$/.test(raw.toUpperCase())) idx = raw.toUpperCase().charCodeAt(0) - 65;
-    if (idx >= 0 && opts[idx] !== undefined) return letters[idx] + '．' + esc(opts[idx]);
-    return esc(raw || '（原文没给答案）');
+    return esc(choiceCorrectDisplay(q, '　') || q.answer || '（原文没给答案）');
   };
 
   const shortAnswer = q => {
@@ -1273,8 +1434,8 @@ function paperPrintHtml(items, o) {
   const ansInlineHtml = it => {
     const q = it.view || it.q;
     let a = '';
-    if (q.type === 'choice' && isClozeGroup(q)) a = esc(clozeAnswerString(q));
-    else if (q.type === 'choice' && isSharedGroup(q)) a = esc(sharedAnswerString(q));
+    if (q.type === 'choice' && isClozeGroup(q)) a = esc(clozeChoiceDisplay(q, '；'));
+    else if (q.type === 'choice' && isSharedGroup(q)) a = esc(sharedChoiceDisplay(q, '；'));
     else if (q.type === 'choice') a = choiceAnswer(q);
     else if (q.type === 'fill_blank') a = '<span class="pq-pre">' + esc(Array.isArray(q.answer) ? q.answer.join('；') : (q.answer || '（原文没给答案）')) + '</span>';
     else a = shortAnswer(q);

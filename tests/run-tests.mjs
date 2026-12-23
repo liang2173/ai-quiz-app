@@ -21,11 +21,17 @@ function fn(file, name) {
 
 const levelRankLine = read('10-import-export.js').match(/const LEVEL_RANK = [^\n]+;/)[0];
 const splitPromptDecl = read('05-ai-generator.js').match(/const SPLIT_SYSTEM_PROMPT = `[\s\S]*?`;/)[0];
+const segmentSplitPromptDecl = read('05-ai-generator.js').match(/const SEGMENT_SPLIT_SYSTEM_PROMPT = `[\s\S]*?`;/)[0];
+const segmentMaxDecl = read('05-ai-generator.js').match(/const SEG_MAX_LEN = [^\n]+;/)[0];
+const segmentKpMaxDecl = read('05-ai-generator.js').match(/const SEG_KP_MAX_CHARS = [^\n]+;/)[0];
 const systemPromptDecl = read('05-ai-generator.js').match(/const SYSTEM_PROMPT = `[\s\S]*?`;/)[0];
 
 const src = [
   levelRankLine,
   splitPromptDecl,
+  segmentSplitPromptDecl,
+  segmentMaxDecl,
+  segmentKpMaxDecl,
   systemPromptDecl,
   fn('01-utility.js', 'uid'),
   fn('01-utility.js', 'escapeHtml'),
@@ -84,6 +90,7 @@ const src = [
   fn('13-extract.js', 'exIsRisk'),
   fn('13-extract.js', 'buildExtractedKP'),
   fn('13-drill.js', 'drillAllQuestions'),
+  fn('13-drill.js', 'kpDisplayTitle'),
   fn('13-drill.js', 'drillAnswerable'),
   fn('13-drill.js', 'drillGroupStats'),
   fn('13-drill.js', 'drillGroupProgressText'),
@@ -127,12 +134,25 @@ const src = [
   fn('05-ai-generator.js', '_salvageQuestionObjects'),
   fn('05-ai-generator.js', 'safeParseJSON'),
   fn('05-ai-generator.js', 'parseSplitResult'),
+  fn('05-ai-generator.js', 'splitTextSegments'),
+  fn('05-ai-generator.js', 'formatSegmentsForPrompt'),
+  fn('05-ai-generator.js', 'isAutoSkipSegmentText'),
+  fn('05-ai-generator.js', 'parseSegmentSplitResult'),
   fn('05-ai-generator.js', 'buildKPQuestionsPrompt'),
   fn('05-ai-generator.js', 'mergeKPsToOne'),
+  fn('02-docx.js', 'formatDocxTableRow'),
   fn('01-utility.js', 'isMultiQuestion'),
   fn('01-utility.js', 'multiAnswerTexts'),
   fn('01-utility.js', 'gradeMulti'),
   fn('01-utility.js', 'answerLettersOf'),
+  fn('01-utility.js', 'optionLetterAt'),
+  fn('01-utility.js', 'choiceCorrectIndices'),
+  fn('01-utility.js', 'choicePickedIndices'),
+  fn('01-utility.js', 'choiceIndicesText'),
+  fn('01-utility.js', 'choiceCorrectDisplay'),
+  fn('01-utility.js', 'sharedChoiceDisplay'),
+  fn('01-utility.js', 'clozeChoiceDisplay'),
+  fn('01-utility.js', 'reviewQuestionSnapshot'),
   fn('13-extract.js', 'normalizeSourceText'),
   fn('13-extract.js', 'findLoose'),
   fn('13-extract.js', 'findLooseFrom'),
@@ -172,6 +192,15 @@ const src = [
   fn('16-exam.js', 'agentPromptText'),
   fn('16-exam.js', 'examFullScore'),
   fn('16-exam.js', 'examScoreQuestion'),
+  fn('16-exam.js', 'examAnswerText'),
+  fn('16-exam.js', 'examCorrectAnswerText'),
+  fn('16-exam.js', 'reviewChoiceOptionsHtml'),
+  fn('16-exam.js', 'attemptRowFromResultRow'),
+  fn('16-exam.js', 'attemptRowsFromResult'),
+  fn('16-exam.js', 'attemptRowTier'),
+  fn('16-exam.js', 'attemptBadCount'),
+  fn('16-exam.js', 'attemptResFromStored'),
+  fn('16-exam.js', 'examDateTime'),
   fn('16-exam.js', 'examSelfTierByRatio'),
   fn('17-qa.js', 'qaFingerprint'),
   fn('17-qa.js', 'qaCacheOf'),
@@ -210,6 +239,7 @@ const src = [
   fn('16-exam.js', 'examElapsedMs'),
   read('18-paper.js').match(/const PAPER_DRAFT_MAX = [^\n]+;/)[0],
   fn('18-paper.js', 'paperDefaultTitle'),
+  fn('18-paper.js', 'paperAttemptsOf'),
   fn('18-paper.js', 'paperDraftsOf'),
   fn('18-paper.js', 'paperRemoveDraft'),
   fn('18-paper.js', 'paperDraftTimeText'),
@@ -238,7 +268,10 @@ const {
   normalizeBaseUrl, getBaseUrl, chatCompletionsUrl, stripCodeFences, parseSSE, describeApiError,
   stripLineDecor, scanQuestionHeads, splitOversizedBlock, computeMissingNumbers, safeParseJSON, dedupeExtractItems,
   parseSplitResult, buildKPQuestionsPrompt, mergeKPsToOne,
-  isMultiQuestion, multiAnswerTexts, gradeMulti, answerLettersOf, normalizeSourceText,
+  splitTextSegments, formatSegmentsForPrompt, isAutoSkipSegmentText, parseSegmentSplitResult, formatDocxTableRow,
+  isMultiQuestion, multiAnswerTexts, gradeMulti, answerLettersOf,
+  optionLetterAt, choiceCorrectIndices, choicePickedIndices, choiceIndicesText, choiceCorrectDisplay,
+  sharedChoiceDisplay, clozeChoiceDisplay, reviewQuestionSnapshot, kpDisplayTitle, normalizeSourceText,
   findLoose, locateAnchor, blockStartAt, buildStructurePlan,
   extendSharedStart, sharedGroupSnippet, findSharedStem, mergeSharedItems, buildSharedGroupItem,
   isSharedGroup, sharedSubAnswerIdx, gradeSharedGroup, sharedAnswerString, parseSharedAnswerString, tierLabel,
@@ -246,13 +279,15 @@ const {
   backupFileName,
   isClozeGroup, clozeSubAnswerIdx, gradeClozeGroup, clozeAnswerString,
   jsonTypeKind, parseBlanksFromAnswer, normalizeQuestionItem, parseQuestionJSON, agentPromptText, examFullScore, examScoreQuestion,
+  examCorrectAnswerText, examAnswerText, reviewChoiceOptionsHtml,
+  attemptRowFromResultRow, attemptRowsFromResult, attemptRowTier, attemptBadCount, attemptResFromStored, examDateTime,
   buildJSONQuestion, jsonHasKnowledge, jsonKnowledgeGroups, jsonKnowledgeGroupCount, jsonStudyEligibility, buildJSONKP, buildJSONKPs,
   examSelfTierByRatio, qaFingerprint, qaCacheOf, qaChatSlice,
   qaOptionLines, qaChoiceAnswerText, qaQuestionDigest,
   paperKindFamily, paperKindLabel, paperKindSortNum, paperKindCompare, paperKindDefaultScore, paperScoreForKind, paperKindBaseQuota,
   paperKindOf, paperKindsInPool, paperQuotaTotal, paperKindCounts, paperKindScoreDefault, paperDefaultPlan,
   paperWeight, paperWeightedOne, paperShuffleArr, paperPick, paperShuffleView,
-  paperPrintHtml, paperDraftsOf, paperRemoveDraft, paperDraftTimeText, paperDraftFromState, examFmtTime, examElapsedMs,
+  paperPrintHtml, paperAttemptsOf, paperDraftsOf, paperRemoveDraft, paperDraftTimeText, paperDraftFromState, examFmtTime, examElapsedMs,
   escapeHtml, jsStr, stripQuestionTypePrefix, safeImageDataUrl, kpImageIds, projectImageIds, normalizeCurrentLevel, previousLevelOf, failReviewDue, questionTypeLabel, todayKey, ensureToday, snapshotForSave,
   loadImagesFrom, hasBackupImageMap,
   normalizeKpDrill, topBarProgressModel
@@ -2408,7 +2443,7 @@ test('打印答案版：题组类共用选项与多选也内嵌答案', () => {
   assert.ok(html.includes('pq-opt-correct'), '多选题正确选项要标记');
   assert.ok(html.includes('pq-mark'), '正确选项带勾');
   assert.ok(html.includes('<b>参考答案：</b>A．甲　C．丙'), '多选题答案完整');
-  assert.ok(html.includes('(1)A (2)B'), '共用选项题保留整组答案');
+  assert.ok(html.includes('(1)A．甲；(2)B．乙'), '共用选项题保留整组答案并带选项原文');
   assert.equal(html.split('<div class="pq-inline-ans">').length - 1, 2, '两道题各自内嵌答案');
 });
 
@@ -2490,6 +2525,7 @@ test('出题提示词按要素数定题量、解析只给一句话，不再保�
   assert.ok(sp.includes('跨学科'));
   assert.ok(sp.includes('不逐项排除'));
   assert.ok(sp.includes('其他知识点主题'));
+  assert.ok(sp.includes('长段落或表格中切出的一段'));
   assert.ok(!sp.includes('知识点边界识别'), '阶段一结构规则只服务整块出题，已不再使用');
   assert.ok(!sp.includes('多概念知识点处理'));
   assert.ok(sp.length < 2200, '提示词应比原版（3680 字）明显更短');
@@ -2523,6 +2559,169 @@ test('拆分提示词要求先板块后归组，按主题自洽性而非编号�
   assert.ok(sp.includes('不漏板块'));
   assert.ok(sp.includes('逐字找到'));
   assert.ok(!sp.includes('遥感探测的特点'));
+});
+
+console.log('\n[24b] 长段落按编号拆分与原文还原');
+
+test('分句编号器：枚举词/冒号处切开，覆盖原文逐字一致，单段不超过 120 字', () => {
+  const segText = '地区层面：第一，资源分布与经济发展差异造成稀缺。资源地理分布不平衡；经济发展阶段不同，发达国家依赖掠夺，发展中国家依赖初级产品出口。人均资源消耗差别很大。第二，地缘政治造成资源稀缺。大国争夺战略资源加剧紧张；全球化下供应链联系紧密但冲突冲击不断。第三，贫困造成资源稀缺。贫困地区支付能力不足，资源开发缺乏有效需求；资源产品附加值低，收益外流。第四，环境退化造成资源稀缺。自然要素退化使更新能力下降；污染和生态破坏削弱更新能力。';
+  const segs = splitTextSegments(segText);
+  assert.equal(segs.map(s => s.text).join(''), segText);
+  assert.ok(segs.every(s => s.text.length > 0 && s.text.length <= 120));
+  assert.equal(segs[0].text, '地区层面：');
+  assert.equal(segs[1].text, '第一，资源分布与经济发展差异造成稀缺。');
+  assert.ok(segs.some(s => s.text.startsWith('第二，')));
+  assert.ok(segs.some(s => s.text.startsWith('第三，')));
+  assert.ok(segs.some(s => s.text.startsWith('第四，')));
+  assert.equal(formatSegmentsForPrompt(segs).split('\n')[0], '[S1] 地区层面：');
+  const longSegs = splitTextSegments('甲'.repeat(330) + '。');
+  assert.equal(longSegs.map(s => s.text).join(''), '甲'.repeat(330) + '。');
+  assert.ok(longSegs.every(s => s.text.length <= 120));
+  const tableSegs = splitTextSegments('自然资源 | 人类获取的天然生成物。也包括人类活动结果。');
+  assert.equal(tableSegs.length, 1);
+  assert.equal(tableSegs[0].text, '自然资源 | 人类获取的天然生成物。也包括人类活动结果。');
+});
+
+test('按编号分组：只按原文切片还原、主题与知识点字段、覆盖率校验通过', () => {
+  const segText = '地区层面：第一，资源分布与经济发展差异造成稀缺。资源地理分布不平衡；经济发展阶段不同，发达国家依赖掠夺，发展中国家依赖初级产品出口。人均资源消耗差别很大。第二，地缘政治造成资源稀缺。大国争夺战略资源加剧紧张；全球化下供应链联系紧密但冲突冲击不断。第三，贫困造成资源稀缺。贫困地区支付能力不足，资源开发缺乏有效需求；资源产品附加值低，收益外流。第四，环境退化造成资源稀缺。自然要素退化使更新能力下降；污染和生态破坏削弱更新能力。';
+  const segs = splitTextSegments(segText);
+  const idx = prefix => segs.findIndex(s => s.text.startsWith(prefix));
+  const groups = [
+    [idx('第一，'), idx('第二，')],
+    [idx('第二，'), idx('第三，')],
+    [idx('第三，'), idx('第四，')],
+    [idx('第四，'), segs.length]
+  ];
+  const raw = {
+    topics: [{
+      title: '地区层面资源稀缺的原因',
+      lead_segments: [segs[0].id],
+      knowledge_points: groups.map(([a, b], i) => ({
+        title: ['资源分布与经济发展差异', '地缘政治', '贫困', '环境退化'][i],
+        segments: segs.slice(a, b).map(s => s.id),
+        standalone_question: '这是第 ' + (i + 1) + ' 条独立问题？',
+        tags: i === 0 ? ['重点'] : []
+      }))
+    }],
+    skip: []
+  };
+  const res = parseSegmentSplitResult(raw, segs, segText);
+  assert.equal(res.ok, true, res.errors.join('；'));
+  assert.equal(res.errors.length, 0);
+  assert.equal(res.items.length, 4);
+  assert.equal(res.topics.length, 1);
+  assert.equal(res.topics[0].title, '地区层面资源稀缺的原因');
+  assert.equal(res.items[0].topic, '地区层面资源稀缺的原因');
+  assert.equal(res.items[0].topicLead, '地区层面：');
+  assert.equal(res.items[0].title, '资源分布与经济发展差异');
+  assert.equal(res.items[0].standaloneQuestion, '这是第 1 条独立问题？');
+  assert.deepEqual(Array.from(res.items[0].tags), ['重点']);
+  groups.forEach(([a, b], i) => {
+    const first = segs[a], last = segs[b - 1];
+    const expected = segText.slice(first.start, last.end).trim();
+    assert.equal(res.items[i].content, expected);
+    assert.deepEqual(Array.from(res.items[i].segmentIds), Array.from(segs.slice(a, b).map(s => s.id)));
+  });
+  assert.ok(res.items[0].content.startsWith('第一，'));
+  assert.ok(res.items[0].content.includes('人均资源消耗差别很大。'));
+  assert.ok(!res.items[0].content.includes('第二，'));
+  assert.equal(res.topics[0].leadText + res.items.map(k => k.content).join(''), segText);
+});
+
+test('按编号分组的校验负例：漏句、跳号、重复引用、未知编号、乱序、过长都会被拦下', () => {
+  const segText = '地区层面：第一，资源分布与经济发展差异造成稀缺。资源地理分布不平衡；经济发展阶段不同，发达国家依赖掠夺，发展中国家依赖初级产品出口。人均资源消耗差别很大。第二，地缘政治造成资源稀缺。大国争夺战略资源加剧紧张；全球化下供应链联系紧密但冲突冲击不断。第三，贫困造成资源稀缺。贫困地区支付能力不足，资源开发缺乏有效需求；资源产品附加值低，收益外流。第四，环境退化造成资源稀缺。自然要素退化使更新能力下降；污染和生态破坏削弱更新能力。';
+  const segs = splitTextSegments(segText);
+  const idx = prefix => segs.findIndex(s => s.text.startsWith(prefix));
+  const makeRaw = () => ({
+    topics: [{
+      title: '主题',
+      lead_segments: [segs[0].id],
+      knowledge_points: [
+        { title: 'A', segments: segs.slice(idx('第一，'), idx('第二，')).map(s => s.id) },
+        { title: 'B', segments: segs.slice(idx('第二，'), idx('第三，')).map(s => s.id) },
+        { title: 'C', segments: segs.slice(idx('第三，'), idx('第四，')).map(s => s.id) },
+        { title: 'D', segments: segs.slice(idx('第四，')).map(s => s.id) }
+      ]
+    }]
+  });
+  let raw = makeRaw();
+  const lastId = raw.topics[0].knowledge_points[3].segments.pop();
+  let r = parseSegmentSplitResult(raw, segs, segText);
+  assert.equal(r.ok, false);
+  assert.ok(r.errors.join('；').includes('漏掉编号 ' + lastId));
+
+  raw = makeRaw();
+  const first = raw.topics[0].knowledge_points[0].segments;
+  first.splice(1, 1);
+  r = parseSegmentSplitResult(raw, segs, segText);
+  assert.equal(r.ok, false);
+  assert.ok(r.errors.join('；').includes('跳号'));
+
+  raw = makeRaw();
+  raw.topics[0].knowledge_points[0].segments.push(segs[0].id);
+  r = parseSegmentSplitResult(raw, segs, segText);
+  assert.equal(r.ok, false);
+  assert.ok(r.errors.join('；').includes('重复引用'));
+
+  raw = makeRaw();
+  raw.topics[0].knowledge_points[0].segments[0] = 'S999';
+  r = parseSegmentSplitResult(raw, segs, segText);
+  assert.equal(r.ok, false);
+  assert.ok(r.errors.join('；').includes('未知编号'));
+
+  raw = makeRaw();
+  raw.topics[0].knowledge_points[0].segments.reverse();
+  r = parseSegmentSplitResult(raw, segs, segText);
+  assert.equal(r.ok, false);
+  assert.ok(r.errors.join('；').includes('未按原文顺序'));
+
+  raw = makeRaw();
+  const swapped = raw.topics[0].knowledge_points;
+  [swapped[0], swapped[1]] = [swapped[1], swapped[0]];
+  r = parseSegmentSplitResult(raw, segs, segText);
+  assert.equal(r.ok, false);
+  assert.ok(r.errors.join('；').includes('位置早于上一条知识点'));
+
+  const longSrc = '甲'.repeat(330) + '。';
+  const longSegs = splitTextSegments(longSrc);
+  r = parseSegmentSplitResult({
+    topics: [{ title: '长段', knowledge_points: [{ title: '太长', segments: longSegs.map(s => s.id) }] }]
+  }, longSegs, longSrc);
+  assert.equal(r.ok, false);
+  assert.ok(r.errors.join('；').includes('内容过长'));
+});
+
+test('结构标题未在模型输出中列出时由程序安全跳过；正文句子不会自动跳过', () => {
+  const headSrc = '# 第一章 测试\n这段正文有足够多的字可供出题。';
+  const headSegs = splitTextSegments(headSrc);
+  const bodySeg = headSegs.find(s => s.text.includes('足够多'));
+  const r = parseSegmentSplitResult({
+    topics: [{ title: '测试', knowledge_points: [{ title: '正文', segments: [bodySeg.id] }] }]
+  }, headSegs, headSrc);
+  assert.equal(r.ok, true, r.errors.join('；'));
+  assert.equal(r.stats.autoSkipped, 1);
+  assert.equal(isAutoSkipSegmentText('# 标题'), true);
+  assert.equal(isAutoSkipSegmentText('第一章 绪论'), true);
+  assert.equal(isAutoSkipSegmentText('（一）概念'), true);
+  assert.equal(isAutoSkipSegmentText('第一，资源分布不平衡。'), false);
+  assert.equal(isAutoSkipSegmentText('（1）需要出题的定义内容。'), false);
+});
+
+test('分句编号提示词只让模型引用编号，并统一覆盖表格、长段落、并列清单三类排版', () => {
+  const sp = vm.runInContext('SEGMENT_SPLIT_SYSTEM_PROMPT', ctx);
+  for (const kw of ['只能引用', '不能编造编号', '连续', 'skip', 'standalone_question', 'topics', 'lead_segments', '所有编号都要被覆盖',
+    '表格行', '表头', '无编号长段落', '并列项', '独立成问', '共享引导句', '320 字是上限不是目标']) {
+    assert.ok(sp.includes(kw), '拆分提示词缺少：' + kw);
+  }
+  assert.ok(!sp.includes('遥感'));
+  assert.ok(!sp.includes('自然资源学'), '提示词不应写死任何具体课程案例');
+});
+
+test('DOCX 表格行用 | 分隔单元格，保留表头与列归属，过滤空行', () => {
+  assert.equal(formatDocxTableRow([' 概念 ', '定义\n说明', '']), '概念 | 定义 说明');
+  assert.equal(formatDocxTableRow(['悲观派', '乐观派']), '悲观派 | 乐观派');
+  assert.equal(formatDocxTableRow(['', '  ']), '');
+  assert.equal(formatDocxTableRow(null), '');
 });
 
 test('30000 上限按有效字数：3万字正文夹带换行/空白/加粗标记仍通过', () => {
@@ -2843,6 +3042,65 @@ test('练习存档：收藏夹一轮跨组合并能恢复，旧练习组存档�
   const gsnap = drillSessionSnapshot({ kpId: 'g1', mode: 'seq', list: [{ type: 'choice', q: q1, orig: 0 }], idx: 0, answered: false, wrongIds: [], partialIds: [], baseCount: 1, retries: 0 });
   assert.equal(gsnap.folderId, null);
   assert.equal(drillSessionRestore(gsnap, k1).kpId, 'g1');
+});
+
+console.log('\n[29] 统一答案展示、历史作答记录与练习组改名');
+
+test('多选题答案：按当前卷面顺序排序，字母必须跟选项原文成对', () => {
+  const q = { id: 'm1', type: 'choice', multi: true, text: '多选', options: ['电影院', '博物馆', '加油站', '职业技能学校', '残疾人康复中心'], answer: '博物馆；职业技能学校；残疾人康复中心' };
+  const view = paperShuffleView(q, null, [4, 3, 2, 1, 0]);
+  // 乱序后：A 残疾人康复中心 / B 职业技能学校 / C 加油站 / D 博物馆 / E 电影院
+  assert.equal(choiceCorrectIndices(view).join(','), '0,1,3');
+  assert.equal(examCorrectAnswerText(view), 'A．残疾人康复中心、B．职业技能学校、D．博物馆');
+  // 用户选 A、C、D 时也按卷面顺序排列
+  assert.equal(examAnswerText(view, { picked: ['D', 'A', 'C'] }), 'A．残疾人康复中心、C．加油站、D．博物馆');
+  // 结果页选项列表必须完整出现，且标出正确答案和我的选择
+  const html = reviewChoiceOptionsHtml(view, { picked: ['D', 'A', 'C'] });
+  ['残疾人康复中心', '职业技能学校', '加油站', '博物馆', '电影院'].forEach(t => assert.ok(html.includes(t), '缺选项：' + t));
+  assert.ok(html.includes('is-correct') && html.includes('is-picked'));
+  assert.ok(html.includes('正确答案') && html.includes('我的选择'));
+});
+
+test('题目乱序后共用选项/完型答案也带选项原文', () => {
+  const shared = { id: 'g1', type: 'choice', text: '共用选项', options: ['甲', '乙', '丙'], answer: 'A', subs: [{ text: '小题1', answer: 'A' }, { text: '小题2', answer: 'B' }] };
+  assert.equal(examCorrectAnswerText(shared), '(1)A．甲；(2)B．乙');
+  assert.equal(examAnswerText(shared, { shared: [1, -1] }), '(1)B．乙；(2) 没选');
+  const cloze = { id: 'c1', type: 'choice', text: '完型', subs: [{ text: '第一空', options: ['子', '丑'], answer: 'A' }, { text: '第二空', options: ['寅', '卯'], answer: 'B' }] };
+  assert.equal(examCorrectAnswerText(cloze), '(1)A．子；(2)B．卯');
+});
+
+test('历史作答：保存选项顺序、作答和得分，回看时能还原卷面', () => {
+  const q = { id: 'q1', type: 'choice', text: '题干', options: ['甲', '乙', '丙'], answer: '甲', explanation: '解析' };
+  const view = paperShuffleView(q, null, [2, 0, 1]); // 丙 / 甲 / 乙
+  const row = attemptRowFromResultRow({
+    q, view, kpId: 'k1', a: { picked: ['B'] },
+    sc: { earned: 1, full: 1, tier: 'full', auto: true, note: '' }, selfTier: null
+  });
+  assert.deepEqual(row.optOrder, [2, 0, 1]);
+  assert.deepEqual(row.a.picked, ['B']);
+  const snaps = { q1: reviewQuestionSnapshot(q) };
+  const attempt = {
+    id: 'a1', at: 1000, seconds: 30, full: 1, score: 1, selfPending: 0,
+    rows: [row, { qid: 'q2', kpId: 'k1', type: 'choice', optOrder: null, a: { picked: ['A'] }, sc: { earned: 0, full: 1, tier: 'wrong', auto: true, note: '' }, selfTier: 'wrong' }]
+  };
+  const rebuilt = attemptResFromStored(attempt, snaps, null);
+  assert.equal(rebuilt.rows[0].view.options[1], '甲', '回看的选项顺序要和当时卷面一致');
+  assert.equal(examAnswerText(rebuilt.rows[0].view, rebuilt.rows[0].a), 'B．甲');
+  assert.equal(examCorrectAnswerText(rebuilt.rows[0].view), 'B．甲');
+  assert.equal(attemptBadCount(attempt), 1);
+  // 旧版记录（没有 rows）只补一条摘要，不能伪造逐题作答
+  const legacy = paperAttemptsOf({ id: 'old', at: 123, seconds: 5, full: 10, score: 8, items: [{ qid: 'q1', tier: 'wrong' }] });
+  assert.equal(legacy.length, 1);
+  assert.equal(legacy[0].legacy, true);
+  assert.equal(legacy[0].rows, null);
+});
+
+test('练习组显示名：自定义名优先，原 content 保持不动', () => {
+  const kp = { id: 'g1', drill: true, content: '第一章（练习组）' };
+  assert.equal(kpDisplayTitle(kp), '第一章（练习组）');
+  kp.name = '人名';
+  assert.equal(kpDisplayTitle(kp), '人名');
+  assert.equal(kp.content, '第一章（练习组）');
 });
 
 console.log(`\n${passed} 项通过${process.exitCode ? '，存在失败' : '，全部通过'}\n`);

@@ -1,6 +1,14 @@
 // ──────────────────────────────────────
 // 2. DOCX PARSER (minimal, zero-dependency)
 // ──────────────────────────────────────
+// 表格行统一用 " | " 分隔单元格；第一行通常是表头，交给知识点整理器识别并 skip。
+function formatDocxTableRow(cells) {
+  const cleaned = (cells || []).map(c => String(c == null ? '' : c).replace(/\s+/g, ' ').trim());
+  while (cleaned.length && !cleaned[cleaned.length - 1]) cleaned.pop();
+  if (!cleaned.some(Boolean)) return '';
+  return cleaned.join(' | ');
+}
+
 const DocxParser = {
   // Helper: decompress a deflate-raw buffer to string
   async _inflate(compData) {
@@ -171,7 +179,6 @@ const DocxParser = {
 
     const NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
     const xmlDoc = new DOMParser().parseFromString(docXmlStr, 'text/xml');
-    const paras = xmlDoc.getElementsByTagNameNS(NS, 'p');
     const result = [];
     // Track per-list counters for auto-numbering
     const listCounters = {}; // { numId: { ilvl: count } }
@@ -179,7 +186,7 @@ const DocxParser = {
     let imgSeq = 0;
     const imgOrder = [];
 
-    for (const p of paras) {
+    const extractPara = (p) => {
       // Check for auto-numbering
       const numPr = p.getElementsByTagNameNS(NS, 'numPr')[0];
       let autoNum = '';
@@ -197,8 +204,6 @@ const DocxParser = {
           const lvlFmt = (fmtMap && fmtMap[ilvl]) ? fmtMap[ilvl] : '%1.';
           autoNum = lvlFmt.replace('%1', count);
         }
-      } else {
-        // Reset counters when encountering non-numbered paragraph? No — keep them.
       }
 
       // Iterate runs to preserve bold formatting as **...** marks
@@ -231,13 +236,63 @@ const DocxParser = {
           txt += ' [图' + imgNumByFn[target] + ']';
         }
       }
-      if (txt.trim()) {
-        result.push(autoNum ? autoNum + txt.trim() : txt.trim());
-      } else if (autoNum) {
-        // Auto-numbered paragraph with no text (e.g. just the number)
-        result.push(autoNum);
+      if (txt.trim()) return autoNum ? autoNum + txt.trim() : txt.trim();
+      if (autoNum) return autoNum;
+      return '';
+    };
+
+    const isInsideNestedTable = (node, stopEl) => {
+      let anc = node.parentNode;
+      while (anc && anc !== stopEl) {
+        if (anc.localName === 'tbl' || anc.localName === 'tblGrid') return true;
+        anc = anc.parentNode;
       }
-    }
+      return false;
+    };
+
+    const extractTableRows = (tbl) => {
+      const rows = [];
+      const allTr = tbl.getElementsByTagNameNS(NS, 'tr');
+      for (const tr of allTr) {
+        if (isInsideNestedTable(tr, tbl)) continue;
+        const cells = [];
+        const allTc = tr.getElementsByTagNameNS(NS, 'tc');
+        for (const tc of allTc) {
+          if (isInsideNestedTable(tc, tr)) continue;
+          const parts = [];
+          const cellParas = tc.getElementsByTagNameNS(NS, 'p');
+          for (const cp of cellParas) {
+            if (isInsideNestedTable(cp, tc)) continue;
+            const t = extractPara(cp);
+            if (t) parts.push(t);
+          }
+          cells.push(parts.join(' / '));
+        }
+        const line = formatDocxTableRow(cells);
+        if (line) rows.push(line);
+      }
+      return rows;
+    };
+
+    const walkBlocks = (container) => {
+      const children = container.children ? Array.from(container.children) : [];
+      for (const el of children) {
+        const local = el.localName || String(el.nodeName || '').replace(/^.*:/, '');
+        if (local === 'tbl') {
+          extractTableRows(el).forEach(line => result.push(line));
+          continue;
+        }
+        if (local === 'p') {
+          const line = extractPara(el);
+          if (line) result.push(line);
+          continue;
+        }
+        // 内容控件、修订、图文框等块级容器：继续往里找段落和表格
+        if (el.children && el.children.length) walkBlocks(el);
+      }
+    };
+    const bodyEl = xmlDoc.getElementsByTagNameNS(NS, 'body')[0] || xmlDoc.documentElement;
+    walkBlocks(bodyEl);
 
     // 提取并压缩图片，存进图片库
     const docImages = [];

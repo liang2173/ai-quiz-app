@@ -46,13 +46,14 @@ function renderKPItem(list, kp) {
       : '';
     div.innerHTML = `
       <div class="kp-info" style="cursor:pointer;" onclick="viewKPQuestions(${jsStr(kp.id)})" title="点击查看这一组的全部题目">
-        <div class="kp-content">${escapeHtml(kp.content || (Array.isArray(kp.tags) ? kp.tags.join(' · ') : '') || '(未命名)')}</div>
+        <div class="kp-content">${escapeHtml(kpDisplayTitle(kp))}</div>
         <div class="kp-meta">
           <span class="ex-badge ok">练习组</span> · ${totalQ} 题 · 已作答 ${s.seen}/${answerableTotal}（完成首轮） · 已掌握 ${s.mastered}/${answerableTotal}（全对达标） · ${s.rounds ? `已刷 ${s.rounds} 轮` : '还没刷过'}${s.wrong ? ` · <span style="color:var(--danger);">错题 ${s.wrong}</span>` : ''}${pendingBadge}
         </div>
       </div>
       <div style="display:flex;gap:6px;flex-shrink:0;">
         <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();startDrill(${jsStr(kp.id)},'seq')">▶ 练这组</button>
+        <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();renameDrillPrompt(${jsStr(kp.id)})" title="只改显示名称，不影响题目和进度">✎ 改名</button>
         <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();resetDrill(${jsStr(kp.id)})">清零记录</button>
         <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="event.stopPropagation();deleteKP(${jsStr(kp.id)})" title="把这一组连同题目、进度一起删掉，不可恢复">🗑 删除</button>
       </div>
@@ -95,7 +96,7 @@ function deleteKP(kpId) {
   const kp = p.kps[i];
   const types = ['choice', 'fill_blank', 'short_answer'];
   const totalQ = types.reduce((s, t) => s + ((kp.questions && kp.questions[t]) || []).length, 0);
-  const name = kp.content || (Array.isArray(kp.tags) ? kp.tags : []).join(' · ') || '(未命名)';
+  const name = kpDisplayTitle(kp, '(未命名)');
   if (!confirm('删除「' + name + '」？\n\n这一组 ' + totalQ + ' 题会从题库里彻底移除，做过的记录一起清掉，删了没法恢复。\n（只想不再刷、但留着题目，用「斩杀」）')) return;
 
   // 图片回收：只删这组独占的，别的组还在用的留着

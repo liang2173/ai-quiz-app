@@ -5,6 +5,43 @@
 
 let drillState = null;   // { kpId, list:[{type,q}], idx, mode, wrongIds:[], answered:false }
 
+// 练习组显示名：改名只改 kp.name，原 kp.content（导入时的标题/原文）保持不动
+function kpDisplayTitle(kp, fallback) {
+  if (!kp) return fallback || '练习组';
+  const custom = String(kp.name == null ? '' : kp.name).trim();
+  if (custom) return custom;
+  if (kp.content != null && String(kp.content).trim()) return String(kp.content).trim();
+  if (Array.isArray(kp.tags) && kp.tags.length) return kp.tags.join(' · ');
+  return fallback || '练习组';
+}
+
+// 练习组改名：只改显示名，不动题目、进度、收藏夹引用和原 content
+function renameDrillPrompt(kpId) {
+  const p = proj();
+  const kp = (p.kps || []).find(k => k && k.id === kpId);
+  if (!kp || !kp.drill) return;
+  const cur = kpDisplayTitle(kp);
+  const v = prompt('重命名练习组（留空不会保存）：', cur);
+  if (v === null) return;
+  const clean = String(v).trim().slice(0, 60);
+  if (!clean) { toast('名称不能为空', 'warn'); return; }
+  if (clean === cur) return;
+  kp.name = clean;
+  saveData(data);
+  renderDrillList();
+  renderBank();
+  if (typeof drillState !== 'undefined' && drillState && drillState.kpId === kpId) {
+    const headStrong = document.querySelector('#drillHead strong');
+    if (headStrong) headStrong.textContent = clean;
+  }
+  if (typeof examState !== 'undefined' && examState && examState.kpId === kpId) {
+    const examName = document.querySelector('#examHead .exam-kp-name');
+    if (examName) examName.textContent = clean;
+    if (examState.submitted && typeof renderExamResult === 'function') renderExamResult();
+  }
+  toast('已重命名为「' + clean + '」', 'success');
+}
+
 // 一个练习组里的全部题目（按导入时的原题顺序）
 function drillAllQuestions(kp) {
   const out = [];
@@ -84,15 +121,17 @@ function renderDrillList() {
     return `
       <div class="drill-item">
         <div class="drill-info">
-          <div class="drill-title">${escapeHtml(kp.content || '练习组')}</div>
+          <div class="drill-title">${escapeHtml(kpDisplayTitle(kp))}</div>
           <div class="drill-meta">${badges}</div>
         </div>
         <div class="drill-btns">
           <button class="btn btn-sm btn-primary" onclick="startDrill(${jsStr(kp.id)},'seq')" title="${startTitle}">${startLabel}</button>
           <button class="btn btn-sm" onclick="startExam(${jsStr(kp.id)})" title="整份原题重做：计时、交卷、算总分">📝 模拟考试</button>
+          ${hist.length ? `<button class="btn btn-sm btn-ghost" onclick="openDrillExamHistory(${jsStr(kp.id)})" title="查看历次模拟考试并回看答卷">📜 模考记录${hist.length > 1 ? '（' + hist.length + '）' : ''}</button>` : ''}
           ${s.wrong ? `<button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'wrong')" title="只刷这一组里做错过的题">🔁 只练错题</button>` : ''}
           ${(s.wrong + s.partial) ? `<button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'weak')" title="只刷做错或没全对的题，全对的跳过">🎯 只练没全对的</button>` : ''}
           <button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'random')" title="打乱题目顺序再刷，防止靠位置记住答案">🔀 乱序</button>
+          <button class="btn btn-sm btn-ghost" onclick="renameDrillPrompt(${jsStr(kp.id)})" title="只改显示名称，不影响题目和进度">✎ 改名</button>
           <button class="btn btn-sm btn-ghost" onclick="viewKPQuestions(${jsStr(kp.id)})" title="查看这一组所有题目和参考答案">查看题目</button>
           <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="deleteKP(${jsStr(kp.id)})" title="把这一组连同题目、进度一起删掉，不可恢复">🗑</button>
         </div>
@@ -469,7 +508,7 @@ function renderDrillQuestion() {
   const origNo = (typeof cur.orig === 'number' ? cur.orig : st.idx) + 1;
   const posText = cur.retry ? `↻ 重做 · 原第 ${origNo} 题` : `第 ${origNo} 题`;
   const modeText = st.mode === 'wrong' ? ' · 只练错题' : st.mode === 'random' ? ' · 乱序' : st.mode === 'weak' ? ' · 只练没全对的' : '';
-  const srcTitle = folder ? ('📁 ' + (folder.name || '收藏夹')) : (kp.content || '练习组');
+  const srcTitle = folder ? ('📁 ' + (folder.name || '收藏夹')) : kpDisplayTitle(kp);
   const favBtn = (qKp && q.id && typeof favDrillButtonHtml === 'function') ? favDrillButtonHtml(qKp.id, q.id) : '';
   const progLabel = folder
     ? `夹内进度：${favFolderProgressText(proj(), folder)}`
@@ -806,7 +845,7 @@ function drillSubmitShared(isForgot) {
   });
 
   drillRecord(q, isCorrect, tier);
-  drillShowFeedback(isCorrect, q, sharedAnswerString(q), tier);
+  drillShowFeedback(isCorrect, q, sharedChoiceDisplay(q), tier);
   const fb = document.getElementById('drillFeedback');
   fb.innerHTML += `<div style="font-size:.85rem;">答对 ${g.right}/${g.total} 小题</div>`;
   const exps = (q.subs || []).map((s, i) => s.explanation
@@ -847,7 +886,7 @@ function drillSubmitCloze(isForgot) {
   });
 
   drillRecord(q, isCorrect, tier);
-  drillShowFeedback(isCorrect, q, clozeAnswerString(q), tier);
+  drillShowFeedback(isCorrect, q, clozeChoiceDisplay(q), tier);
   const fb = document.getElementById('drillFeedback');
   fb.innerHTML += `<div style="font-size:.85rem;">答对 ${g.right}/${g.total} 空</div>`;
 }
@@ -944,7 +983,7 @@ function drillFinishRound() {
   box.innerHTML = `
     <h3 style="margin-bottom:8px;">🎉 这一轮刷完了</h3>
     <p style="color:var(--text-secondary);font-size:.9rem;margin-bottom:12px;">
-      ${escapeHtml(kp.content || '练习组')} · 第 ${kp.drillRounds} 轮 · ${parts.join(' · ')}
+      ${escapeHtml(kpDisplayTitle(kp))} · 第 ${kp.drillRounds} 轮 · ${parts.join(' · ')}
     </p>
     <p style="color:var(--text-muted);font-size:.8rem;margin-bottom:12px;">本组进度：已作答 ${s.seen}/${answerableTotal}（完成首轮） · 已掌握 ${s.mastered}/${answerableTotal}（全对达标）。下一轮排序：错题 → 部分对 → 未作答 → 已掌握。</p>
     <div class="btn-row">

@@ -536,9 +536,9 @@ function submitSharedGroup(isForgot) {
     }
   });
 
-  showFeedback(isCorrect, '', sharedAnswerString(q), tier);
+  showFeedback(isCorrect, '', sharedChoiceDisplay(q), tier);
   const fb = document.getElementById('feedback');
-  const groupAns = sharedAnswerString(q);
+  const groupAns = sharedChoiceDisplay(q);
   let extra = `<div style="font-size:.85rem;margin-top:4px;">答对 ${g.right}/${g.total} 小题</div>`;
   if (isCorrect && groupAns) extra += `<div style="font-size:.85rem;margin-top:4px;">正确答案：${escapeHtml(groupAns)}</div>`;
   const exps = (q.subs || []).map((s, i) => s.explanation
@@ -1255,32 +1255,24 @@ function viewKPQuestions(kpId) {
           </div>`;
       } else if (t.key === 'choice' && isClozeGroup(q)) {
         // 题组式完型填空：每个空各有一组选项，答案按自己的字母回显
-        const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
         answerHtml = (q.subs || []).map((s, i) => {
           const idx = clozeSubAnswerIdx(s);
           const no = s.subNo || ('(' + (i + 1) + ')');
+          const optTxt = idx >= 0 ? (s.options || [])[idx] : '';
           return `<div style="font-size:.82rem;margin-top:2px;">${escapeHtml(no)}
-            <span style="color:var(--success);">→ ${idx >= 0 ? letters[idx] + '（' + escapeHtml((s.options || [])[idx] || '') + '）' : '（未定）'}</span></div>`;
+            <span style="color:var(--success);">→ ${idx >= 0 ? optionLetterAt(idx) + '．' + escapeHtml(optTxt || '') : '（未定）'}</span></div>`;
         }).join('');
       } else if (isShared) {
-        const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
         const opts = (q.options || []).map(normOptionText);
-        const groupLine = `<div style="font-size:.82rem;margin-top:2px;color:var(--success);">整组答案：<strong>${escapeHtml(sharedAnswerString(q))}</strong></div>`;
+        const groupLine = `<div style="font-size:.82rem;margin-top:2px;color:var(--success);">整组答案：<strong>${escapeHtml(sharedChoiceDisplay(q))}</strong></div>`;
         answerHtml = groupLine + (q.subs || []).map((s, i) => {
           const idx = sharedSubAnswerIdx(q, s);
           const no = s.subNo || ('(' + (i + 1) + ')');
           return `<div style="font-size:.82rem;margin-top:2px;">${escapeHtml(no)} ${escapeHtml(s.text || '')}
-            <span style="color:var(--success);">→ ${idx >= 0 ? letters[idx] + '（' + escapeHtml(opts[idx] || '') + '）' : '（未定）'}</span></div>`;
+            <span style="color:var(--success);">→ ${idx >= 0 ? optionLetterAt(idx) + '．' + escapeHtml(opts[idx] || '') : '（未定）'}</span></div>`;
         }).join('');
       } else if (t.key === 'choice') {
-        if (isMulti) {
-          const texts = multiAnswerTexts(q);
-          const letters = answerLettersOf(q, texts);
-          answerHtml = `<span style="color:var(--success);">✓ ${escapeHtml(letters.join('、'))}（${escapeHtml(texts.join('；'))}）</span>`;
-        } else {
-          const ans = (q.answer || '').replace(/^[A-Za-z][\.．\、\)）]\s*/, '').trim();
-          answerHtml = `<span style="color:var(--success);">✓ ${escapeHtml(ans)}</span>`;
-        }
+        answerHtml = `<span style="color:var(--success);">✓ ${escapeHtml(choiceCorrectDisplay(q))}</span>`;
       } else {
         answerHtml = (q.parts && q.parts.length && q.partsAnswers)
           ? subPartsAnswerHtml(q)
@@ -1316,7 +1308,7 @@ function viewKPQuestions(kpId) {
   overlay.innerHTML = `
     <div class="qv-card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <h3 style="margin:0;">🔍 ${escapeHtml((kp.content||'').slice(0, 50))}${(kp.content||'').length > 50 ? '...' : ''}</h3>
+        <h3 style="margin:0;">🔍 ${escapeHtml(kpDisplayTitle(kp, '(未命名)').slice(0, 50))}${kpDisplayTitle(kp, '').length > 50 ? '...' : ''}</h3>
         <div style="display:flex;gap:8px;">
           ${kp.drill
             ? `<button class="btn btn-sm btn-primary" onclick="document.getElementById('qvOverlay').remove();startDrill(${jsStr(kp.id)},'seq')">▶ 练这组</button>`

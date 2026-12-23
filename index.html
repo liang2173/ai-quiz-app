@@ -231,6 +231,10 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
 .paper-draft-row { border-style: dashed; border-color: var(--primary); }
 .paper-hist-main { display: flex; flex-direction: column; gap: 3px; font-size: .86rem; }
 .paper-hist-meta { font-size: .78rem; color: var(--text-muted); }
+.paper-hist-title-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.paper-attempts { margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+.paper-attempt-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: .8rem; color: var(--text-secondary); padding: 5px 8px; background: var(--bg); border-radius: var(--radius-sm); }
+.paper-attempt-label { font-weight: 600; color: var(--text); }
 
 /* Question viewer overlay */
 .qv-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px; }
@@ -475,6 +479,19 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
 .exam-ans-label { display: inline-block; min-width: 64px; font-size: .78rem; color: var(--text-muted); }
 .exam-hist-row { display: flex; gap: 14px; flex-wrap: wrap; font-size: .85rem; padding: 6px 0; border-bottom: 1px solid var(--border); }
 .exam-self-input { width: 76px; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--text); font-size: .85rem; font-family: inherit; }
+.review-opt-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.review-opt { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); font-size: .88rem; line-height: 1.6; }
+.review-opt.is-correct { border-color: var(--success); background: #f0fdf4; }
+.review-opt.is-picked { box-shadow: inset 3px 0 0 var(--primary); }
+.review-opt .opt-letter { flex: 0 0 auto; font-weight: 700; color: var(--text-secondary); }
+.review-opt-tag { margin-left: auto; flex: 0 0 auto; font-size: .7rem; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+.review-opt-tag.correct { background: #dcfce7; color: var(--success); }
+.review-opt-tag.mine { background: var(--primary-light); color: var(--primary); }
+.review-sub-line { font-size: .84rem; color: var(--text-secondary); margin-top: 4px; line-height: 1.6; }
+.review-sub-block { margin-top: 8px; }
+.exam-review-card { max-width: 840px; padding: 22px 24px; }
+.exam-review-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.exam-review-body { max-height: 65vh; overflow-y: auto; padding-right: 4px; }
 .json-file-row { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; margin-bottom: 8px; background: var(--card); font-size: .88rem; }
 
 /* ── 主观题的小问切分（案例分析 / 组合题 / 资料题 / 计算题）── */
@@ -687,7 +704,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
   <!-- AI Import -->
   <div class="import-section">
     <h3>🤖 AI 智能导入（填 API Key，在页面内出题）</h3>
-    <p style="color:var(--text-secondary);font-size:.85rem;margin-bottom:12px;">上传 .docx / .txt / .pdf，程序按文档的小节/章节标题切块；每批先按板块阅读并判断知识点归属（同一主题的并列条目合为一条，带主题名和所属小标题），再逐条出题（程序自动完成，单次输出更短、不易被截断）。预检后可以先试跑第 1 批看题质；某批输出异常会自动拆小重试，已成功的批次会保留。</p>
+    <p style="color:var(--text-secondary);font-size:.85rem;margin-bottom:12px;">上传 .docx / .txt / .pdf，程序按文档的小节/章节标题切块，Word 表格按行保留；每批先把原文切成带编号的句段，AI 只按编号归组（不输出、不改写原文），程序按编号从原文切片还原并校验漏句/跳号/顺序后再逐条出题。预检后可以先试跑第 1 批看题质；某批输出异常会自动拆小重试，已成功的批次会保留。</p>
     <div class="file-drop" id="fileDrop">
       <div class="icon">📁</div>
       <p>点击上传或拖拽文件到此处</p>
@@ -1156,6 +1173,106 @@ function answerLettersOf(q, correctTexts) {
   }).filter(Boolean);
 }
 
+// 选项字母只作索引：展示答案时必须和选项原文成对，且按当前卷面顺序排列
+function optionLetterAt(i) {
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  return i >= 0 && i < letters.length ? letters[i] : String((i || 0) + 1);
+}
+
+// 单选题 / 多选题的正确选项下标，统一按当前 q.options 的顺序升序返回
+function choiceCorrectIndices(q) {
+  if (!q || q.type !== 'choice') return [];
+  const opts = (q.options || []).map(normOptionText).filter(Boolean);
+  if (!opts.length) return [];
+  if (isMultiQuestion(q)) {
+    const texts = multiAnswerTexts(q);
+    const out = [];
+    texts.forEach(t => {
+      const n = normalizeForMatch(t);
+      let i = opts.findIndex(o => normalizeForMatch(o) === n);
+      if (i < 0) i = opts.findIndex(o => normalizeForMatch(o).includes(n) || n.includes(normalizeForMatch(o)));
+      if (i >= 0 && !out.includes(i)) out.push(i);
+    });
+    return out.sort((a, b) => a - b);
+  }
+  const raw = String(q.answer || '').trim();
+  if (!raw) return [];
+  const norm = normalizeForMatch(normOptionText(raw));
+  let idx = opts.findIndex(o => normalizeForMatch(o) === norm);
+  if (idx < 0) {
+    const m = raw.match(/^[（(]?\s*([A-Za-z])(?![A-Za-z])/);
+    if (m) {
+      const i = m[1].toUpperCase().charCodeAt(0) - 65;
+      if (i >= 0 && i < opts.length) idx = i;
+    }
+  }
+  return idx >= 0 ? [idx] : [];
+}
+
+// 用户选中的选项下标：传入作答里的字母数组，按当前卷面顺序升序
+function choicePickedIndices(q, pickedLetters) {
+  const opts = (q && q.options) || [];
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const out = [];
+  (pickedLetters || []).forEach(L => {
+    const i = letters.indexOf(String(L || '').trim().toUpperCase());
+    if (i >= 0 && i < opts.length && !out.includes(i)) out.push(i);
+  });
+  return out.sort((a, b) => a - b);
+}
+
+// 选项下标 → "A．选项原文"，字母始终和原文绑定
+function choiceIndicesText(q, indices, sep) {
+  const opts = (q && q.options) || [];
+  const joiner = sep === undefined ? '、' : sep;
+  return (indices || []).map(i => {
+    const txt = normOptionText(opts[i] === undefined ? '' : opts[i]);
+    return optionLetterAt(i) + '．' + txt;
+  }).filter(s => !/^[A-Z]．$/.test(s)).join(joiner);
+}
+
+// 单选题 / 多选题的正确答案展示：按当前卷面顺序，字母 + 原文
+function choiceCorrectDisplay(q, sep) {
+  const idxs = choiceCorrectIndices(q);
+  if (idxs.length) return choiceIndicesText(q, idxs, sep);
+  return String((q && q.answer) || '');
+}
+
+// 共用选项题整组答案展示：每小题都带字母和共用选项原文
+function sharedChoiceDisplay(q, sep) {
+  const opts = ((q && q.options) || []).map(normOptionText);
+  const joiner = sep === undefined ? '；' : sep;
+  return ((q && q.subs) || []).map((s, i) => {
+    const idx = sharedSubAnswerIdx(q, s);
+    const no = s.subNo || ('(' + (i + 1) + ')');
+    return no + (idx >= 0 ? optionLetterAt(idx) + '．' + (opts[idx] || '') : '（未定）');
+  }).join(joiner);
+}
+
+// 完型填空整组答案展示：每个空带自己那组选项的字母和原文
+function clozeChoiceDisplay(q, sep) {
+  const joiner = sep === undefined ? '；' : sep;
+  return ((q && q.subs) || []).map((s, i) => {
+    const idx = clozeSubAnswerIdx(s);
+    const opts = ((s && s.options) || []).map(normOptionText);
+    const no = s.subNo || ('(' + (i + 1) + ')');
+    return no + (idx >= 0 ? optionLetterAt(idx) + '．' + (opts[idx] || '') : '（未定）');
+  }).join(joiner);
+}
+
+// 历史答卷只存一份精简的题目快照，避免后续改题库后旧记录对不上
+function reviewQuestionSnapshot(q) {
+  if (!q || typeof q !== 'object') return null;
+  const keys = ['id', 'type', 'originType', 'judge', 'multi', 'text', 'options', 'answer', 'explanation', 'knowledge', 'blanks', 'subs', 'parts', 'partsAnswers', 'lead', 'images', 'score', 'num', 'shared', 'kind'];
+  const out = {};
+  keys.forEach(k => {
+    if (q[k] === undefined) return;
+    try { out[k] = JSON.parse(JSON.stringify(q[k])); }
+    catch (e) { out[k] = q[k]; }
+  });
+  return out;
+}
+
 // ── 共用选项题：整组就是一道题 ──
 // 库里存成：一份共用选项 q.options + 若干小题 q.subs（每小题一个答案），
 // 这样抽取出来的题数与原文件一致，不会因为拆小题而多出几道。
@@ -1383,6 +1500,14 @@ async function imageBytesToDataUrl(bytes, mime) {
 // ──────────────────────────────────────
 // 2. DOCX PARSER (minimal, zero-dependency)
 // ──────────────────────────────────────
+// 表格行统一用 " | " 分隔单元格；第一行通常是表头，交给知识点整理器识别并 skip。
+function formatDocxTableRow(cells) {
+  const cleaned = (cells || []).map(c => String(c == null ? '' : c).replace(/\s+/g, ' ').trim());
+  while (cleaned.length && !cleaned[cleaned.length - 1]) cleaned.pop();
+  if (!cleaned.some(Boolean)) return '';
+  return cleaned.join(' | ');
+}
+
 const DocxParser = {
   // Helper: decompress a deflate-raw buffer to string
   async _inflate(compData) {
@@ -1553,7 +1678,6 @@ const DocxParser = {
 
     const NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
     const xmlDoc = new DOMParser().parseFromString(docXmlStr, 'text/xml');
-    const paras = xmlDoc.getElementsByTagNameNS(NS, 'p');
     const result = [];
     // Track per-list counters for auto-numbering
     const listCounters = {}; // { numId: { ilvl: count } }
@@ -1561,7 +1685,7 @@ const DocxParser = {
     let imgSeq = 0;
     const imgOrder = [];
 
-    for (const p of paras) {
+    const extractPara = (p) => {
       // Check for auto-numbering
       const numPr = p.getElementsByTagNameNS(NS, 'numPr')[0];
       let autoNum = '';
@@ -1579,8 +1703,6 @@ const DocxParser = {
           const lvlFmt = (fmtMap && fmtMap[ilvl]) ? fmtMap[ilvl] : '%1.';
           autoNum = lvlFmt.replace('%1', count);
         }
-      } else {
-        // Reset counters when encountering non-numbered paragraph? No — keep them.
       }
 
       // Iterate runs to preserve bold formatting as **...** marks
@@ -1613,13 +1735,63 @@ const DocxParser = {
           txt += ' [图' + imgNumByFn[target] + ']';
         }
       }
-      if (txt.trim()) {
-        result.push(autoNum ? autoNum + txt.trim() : txt.trim());
-      } else if (autoNum) {
-        // Auto-numbered paragraph with no text (e.g. just the number)
-        result.push(autoNum);
+      if (txt.trim()) return autoNum ? autoNum + txt.trim() : txt.trim();
+      if (autoNum) return autoNum;
+      return '';
+    };
+
+    const isInsideNestedTable = (node, stopEl) => {
+      let anc = node.parentNode;
+      while (anc && anc !== stopEl) {
+        if (anc.localName === 'tbl' || anc.localName === 'tblGrid') return true;
+        anc = anc.parentNode;
       }
-    }
+      return false;
+    };
+
+    const extractTableRows = (tbl) => {
+      const rows = [];
+      const allTr = tbl.getElementsByTagNameNS(NS, 'tr');
+      for (const tr of allTr) {
+        if (isInsideNestedTable(tr, tbl)) continue;
+        const cells = [];
+        const allTc = tr.getElementsByTagNameNS(NS, 'tc');
+        for (const tc of allTc) {
+          if (isInsideNestedTable(tc, tr)) continue;
+          const parts = [];
+          const cellParas = tc.getElementsByTagNameNS(NS, 'p');
+          for (const cp of cellParas) {
+            if (isInsideNestedTable(cp, tc)) continue;
+            const t = extractPara(cp);
+            if (t) parts.push(t);
+          }
+          cells.push(parts.join(' / '));
+        }
+        const line = formatDocxTableRow(cells);
+        if (line) rows.push(line);
+      }
+      return rows;
+    };
+
+    const walkBlocks = (container) => {
+      const children = container.children ? Array.from(container.children) : [];
+      for (const el of children) {
+        const local = el.localName || String(el.nodeName || '').replace(/^.*:/, '');
+        if (local === 'tbl') {
+          extractTableRows(el).forEach(line => result.push(line));
+          continue;
+        }
+        if (local === 'p') {
+          const line = extractPara(el);
+          if (line) result.push(line);
+          continue;
+        }
+        // 内容控件、修订、图文框等块级容器：继续往里找段落和表格
+        if (el.children && el.children.length) walkBlocks(el);
+      }
+    };
+    const bodyEl = xmlDoc.getElementsByTagNameNS(NS, 'body')[0] || xmlDoc.documentElement;
+    walkBlocks(bodyEl);
 
     // 提取并压缩图片，存进图片库
     const docImages = [];
@@ -2324,6 +2496,7 @@ const SYSTEM_PROMPT = `你是记忆刷题系统的出题器。用户每次只给
 
 ## 分工
 结构不由你决定：一条知识点出一组题。你只判断这条里有多少个可独立考查的要素，据此定题量；所有内容来自原文，一字不改。
+程序传给你的原文可能是从长段落或表格中切出的一段：题干用知识点主题补足语境，但不得补充原文没有的信息。
 
 ## 题量（按要素数，不按字数）
 - 一个事实（一句话定义、一个数值、一个名称）：1 道选择 + 1 道填空；原文本身是完整定义时再加 1 道简答。
@@ -2428,6 +2601,271 @@ const SPLIT_SYSTEM_PROMPT = `你是知识点整理器。请先读懂整块资料
 
 只输出合法 JSON，不要 markdown 代码块，格式如下：
 {"knowledge_points":[{"title":"知识点主题","content":"原文片段","tags":["可选：重点/不考/概念/分类"]}]}`;
+
+// ──────────────────────────────────────
+// 分句编号 + 只按编号分组：模型不改写原文，程序按编号从原文切片还原
+// ──────────────────────────────────────
+const SEGMENT_SPLIT_SYSTEM_PROMPT = `你是知识点整理器。用户会给出一块资料，每一句或每个表格行前面都带有程序编号 [S1]、[S2]……。你只能按这些编号归组，不能改写原文，也不需要输出原文内容；程序会按你给的编号从原资料中切出连续片段。
+
+## 唯一判断标准
+先通读整块资料，识别它实际在讲什么，再决定怎么分组。一条知识点 = 一个脱离上下文也能独立成问的核心，加上回答它必需的原句。
+拆分前逐条自检：只看 title 和 standalone_question，能向没读过原文的人发问吗？只读 content，能回答这个问题吗？相邻两条是在问不同问题，还是同一问题的碎片？同一核心的解释、补充、举例不拆；能各自成问的并列主题才分开。
+
+## 不同排版统一按语义处理（不按编号、句数或字数机械切）
+- 编号/引导句 + 并列项：小标题或引导句下用（1）（2）…、①②③、分号或项目符号列出的内容，如果共同回答同一个问题（同一概念的特征、分类依据、步骤、功能等），整组归成一条，不要逐项拆开。只有每个并列项各自又有定义、原因、展开，单独拿出来也能成问时，才分开。
+- 表格行：表头不单独成条，放 skip；每个术语行（同一术语占连续几行说明时可合在一起）通常是一条知识点。不同术语的行各自独立，除非它们共同构成同一对象的完整定义或属性清单。title 和 standalone_question 要带上术语和列的含义，避免离开表格后变成“它是什么”这种没头尾的问题。
+- 无编号长段落：按内在语义层次拆（概念、类型、原因、表现、影响、对策等）；只有话题确实换了、后一部分能独立成问时才切。不要按句数、逗号或字数平均切，也不要把同一层意思的解释拆散。
+- 多级编号/混合排版：编号层级只是线索，不是拆分依据。一个大编号下混有多个各自能独立成问的小主题就继续拆；几个小标题如果都在回答同一个问题就合并。
+- 共享引导句：同一主题共用的小标题/引导句放在 lead_segments；后面的知识点如果离开它就缺主语，就把共享主题写进各自的 title 和 standalone_question（如“在××主题下，……”），不要重复引用同一编号，也不要把无关段落拼进来补主语。
+
+## 编号与长度（硬性）
+1. 只能引用用户给出的编号，不能编造编号；不要把编号写进标题或问题里。
+2. 同一编号只能出现一次：要么放在某个主题的 lead_segments，要么放在某条知识点的 segments，要么放进 skip。
+3. 一条知识点的 segments 必须是原顺序中连续的一段编号（例如 S2、S3、S4），不能跳号；如果中间夹着不属于它的内容，就把它拆成两条，或把中间内容一起纳入（只要共同说明这个知识点）。
+4. 所有编号都要被覆盖：每个 [Sx] 要么在某个知识点的 segments 里，要么在某个主题的 lead_segments 里，要么在 skip 里并写明 reason。确实不是考点的单元才放进 skip：章节/小节标题、页码、图注、表头、老师提示/批注、过渡句、纯背景铺垫、重复解释。
+5. 每条知识点通常包含 1～4 个可考查要素，内容尽量控制在约 320 字以内；320 字是上限不是目标：先保证语义完整，超了再按能独立成问的子主题拆，不要为压字数把同一核心硬拆，也不要把多个核心硬塞进一条。
+
+## 字段要求
+- 主题 title：概括这个主题。
+- lead_segments：可选，主题的引导句/小标题编号（不含具体知识点时放这里）。
+- 知识点 title：用一句话说清这条考什么，必须脱离原文也能独立成立，不能写“（1）……”或残句；取自表格或长段落拆分的知识点要把术语和范围写全。
+- 知识点 standalone_question：不依赖上下文的完整问题，例如“某概念的定义是什么？”。不能写“它是什么”“下列哪项正确”这种离开原段落就不知道在问什么的问题。
+- tags：可选标签数组（如“重点”“不考”“概念”“分类”）。
+
+输出前自查：① 每个板块都处理到，所有编号只出现一次；② 每条都有独立可答的核心，不是同一句话的碎片；③ 表格按术语行、并列清单按同一问题归组、长段落按意义层次拆，三种排版都遵循同一判断标准；④ 每条 content 都是连续原文，没有改写或遗漏主语（缺主语的用 title / standalone_question 补足）。
+
+只输出合法 JSON，不要 markdown 代码块，格式如下：
+{
+  "topics": [
+    {
+      "title": "主题名",
+      "lead_segments": ["S1"],
+      "knowledge_points": [
+        {"title": "知识点标题", "segments": ["S2", "S3"], "standalone_question": "脱离上下文也能成立的问题", "tags": []}
+      ]
+    }
+  ],
+  "skip": [{"segments": ["S9"], "reason": "小节标题"}]
+}`;
+
+const SEG_MAX_LEN = 120;
+const SEG_KP_MAX_CHARS = 320;
+
+// 把一块资料切成带 ID、带原文位置的非空单元；只切不改字。
+// ID 连续但不包含单元之间的换行/空白，分组内容用原文 slice 还原。
+function splitTextSegments(text) {
+  const src = String(text == null ? '' : text);
+  if (!src.trim()) return [];
+  const MAX = SEG_MAX_LEN;
+  const segs = [];
+  const pushSpan = (a, b) => {
+    while (a < b && /\s/.test(src[a])) a++;
+    while (b > a && /\s/.test(src[b - 1])) b--;
+    if (b <= a) return;
+    if (b - a > MAX) {
+      let cut = -1;
+      const minCut = a + Math.floor(MAX * 0.45);
+      for (let i = Math.min(b - 1, a + MAX); i >= minCut; i--) {
+        if (/[，、；：,;:]/.test(src[i])) { cut = i + 1; break; }
+      }
+      if (cut <= a || cut >= b) cut = a + MAX;
+      if (cut > a && cut < b) { pushSpan(a, cut); pushSpan(cut, b); return; }
+    }
+    segs.push({ start: a, end: b });
+  };
+  const paraRe = /\n+/g;
+  let last = 0, pm;
+  const paras = [];
+  while ((pm = paraRe.exec(src))) {
+    if (pm.index > last) paras.push([last, pm.index]);
+    last = paraRe.lastIndex;
+  }
+  if (last < src.length) paras.push([last, src.length]);
+
+  paras.forEach(([ps, pe]) => {
+    if (!src.slice(ps, pe).trim()) return;
+    // 表格行（单元格用 | 分隔）整行作为一个单元，不按句号/分号切开，避免后半句丢掉行首术语
+    if (src.slice(ps, pe).includes(' | ')) {
+      pushSpan(ps, pe);
+      return;
+    }
+    const localCuts = new Set([ps, pe]);
+    for (let i = ps; i < pe; i++) {
+      if ('。！？；!?;'.indexOf(src[i]) >= 0) localCuts.add(i + 1);
+    }
+    const enumRe = /第[一二三四五六七八九十百]+[，、,.．]|[（(]\s*\d{1,2}\s*[）)]|\d{1,2}[、．.]|[①②③④⑤⑥⑦⑧⑨⑩]/g;
+    enumRe.lastIndex = ps;
+    let em;
+    while ((em = enumRe.exec(src))) {
+      if (em.index >= pe) break;
+      if (em.index <= ps) continue;
+      const before = src.slice(ps, em.index).replace(/\s+$/, '');
+      const prev = before ? before[before.length - 1] : '';
+      if (!before || /[：:。！？；!?;]/.test(prev)) localCuts.add(em.index);
+    }
+    const points = Array.from(localCuts).sort((x, y) => x - y);
+    for (let i = 0; i < points.length - 1; i++) {
+      if (points[i + 1] > points[i]) pushSpan(points[i], points[i + 1]);
+    }
+  });
+
+  segs.sort((x, y) => x.start - y.start);
+  return segs.map((r, i) => ({
+    id: 'S' + (i + 1),
+    text: src.slice(r.start, r.end),
+    start: r.start,
+    end: r.end
+  }));
+}
+
+function formatSegmentsForPrompt(segments) {
+  return (segments || []).map(s => '[' + s.id + '] ' + String(s.text || '').replace(/\s*\n+\s*/g, ' ')).join('\n');
+}
+
+// 程序可以安全跳过的结构单元（不含知识点的章节标题、页码等）
+function isAutoSkipSegmentText(text) {
+  const t = String(text == null ? '' : text)
+    .replace(/\*\*/g, '')
+    .replace(/^\[接上文[^\]]*\]\s*/, '')
+    .trim();
+  if (!t) return true;
+  if (/^#{1,4}\s+/.test(t)) return true;
+  if (/^第\s*\d+\s*页(?:\s*\/\s*共\s*\d+\s*页)?$/.test(t)) return true;
+  if (/^第[0-9一二三四五六七八九十百]+[章节](?:\s|[：:、])/.test(t) && t.length <= 40 && !/[。！？；!?;]/.test(t)) return true;
+  if (/^[（(]?[一二三四五六七八九十]+[）)、.．]\s*[^\n]{0,24}$/.test(t) && !/[。！？；，,：:]/.test(t)) return true;
+  return false;
+}
+
+// 解析并校验“按 ID 分组”的结果：未知 ID、重复引用、顺序错乱、跳号、长度不合理、漏句都会被拦下。
+function parseSegmentSplitResult(aiObj, segments, sourceText) {
+  const errors = [];
+  const segList = Array.isArray(segments) ? segments : [];
+  const src = String(sourceText == null ? '' : sourceText);
+  const byId = new Map();
+  segList.forEach((s, i) => byId.set(String(s.id).toUpperCase(), { seg: s, pos: i }));
+  const used = new Map();
+  const skipped = [];
+  const items = [];
+  const topics = [];
+  const normIds = (raw) => {
+    const arr = Array.isArray(raw) ? raw : (raw == null || raw === '' ? [] : String(raw).split(/[\s,，、]+/).filter(Boolean));
+    return arr.map(x => {
+      let v = x;
+      if (v && typeof v === 'object') v = v.id || v.segment || v.seg_id || v.segment_id || '';
+      return String(v == null ? '' : v).trim().replace(/^[\[\(（]|[\])）]$/g, '').toUpperCase();
+    }).filter(Boolean);
+  };
+  const claim = (id, where) => {
+    if (!byId.has(id)) { errors.push('未知编号 ' + id + '（' + where + '）'); return false; }
+    if (used.has(id)) { errors.push('编号 ' + id + ' 被重复引用（' + used.get(id) + ' / ' + where + '）'); return false; }
+    used.set(id, where);
+    return true;
+  };
+
+  let rawTopics = [];
+  if (Array.isArray(aiObj)) {
+    rawTopics = [{ title: '', knowledge_points: aiObj }];
+  } else if (aiObj && Array.isArray(aiObj.topics)) {
+    rawTopics = aiObj.topics;
+  } else if (aiObj && Array.isArray(aiObj.knowledge_topics)) {
+    rawTopics = aiObj.knowledge_topics;
+  } else if (aiObj && (aiObj.knowledge_points || aiObj.knowledgePoints || aiObj.items)) {
+    rawTopics = [{ title: aiObj.topic || aiObj.title || '', knowledge_points: aiObj.knowledge_points || aiObj.knowledgePoints || aiObj.items }];
+  }
+  if (!rawTopics.length) errors.push('没有解析到 topics 或 knowledge_points');
+
+  let prevKpLastPos = -1;
+  rawTopics.forEach((rt, ti) => {
+    if (!rt || typeof rt !== 'object') { errors.push('第' + (ti + 1) + '个主题格式不对'); return; }
+    const topicTitle = String(rt.title || rt.topic || rt.name || '').trim() || ('第' + (ti + 1) + '个主题');
+    const leadIds = normIds(rt.lead_segments || rt.leadSegments || rt.lead || []);
+    leadIds.forEach(id => claim(id, '主题引导句'));
+    const leadPositions = leadIds.map(id => byId.get(id)).filter(Boolean).sort((a, b) => a.pos - b.pos);
+    let leadText = '';
+    if (leadPositions.length) {
+      const contiguous = leadPositions.every((x, i) => i === 0 || x.pos === leadPositions[i - 1].pos + 1);
+      if (contiguous) leadText = src.slice(leadPositions[0].seg.start, leadPositions[leadPositions.length - 1].seg.end).trim();
+      else leadText = leadPositions.map(x => x.seg.text).join('\n');
+    }
+    const rawKps = Array.isArray(rt.knowledge_points) ? rt.knowledge_points :
+      (Array.isArray(rt.knowledgePoints) ? rt.knowledgePoints :
+      (Array.isArray(rt.items) ? rt.items : []));
+    if (!rawKps.length) { errors.push('主题「' + topicTitle + '」下没有知识点'); return; }
+    const topicKps = [];
+    rawKps.forEach((rk, ki) => {
+      const label = '主题「' + topicTitle + '」第' + (ki + 1) + '个知识点';
+      if (!rk || typeof rk !== 'object') { errors.push(label + '格式不对'); return; }
+      const ids = normIds(rk.segments || rk.segment_ids || rk.segmentIds || rk.ids || []);
+      if (!ids.length) { errors.push(label + '缺少 segments 编号'); return; }
+      const positions = [];
+      ids.forEach(id => {
+        if (!byId.has(id)) { errors.push('未知编号 ' + id + '（' + label + '）'); return; }
+        positions.push(byId.get(id).pos);
+      });
+      ids.forEach(id => { if (byId.has(id)) claim(id, label); });
+      if (positions.length !== ids.length) return;
+      let okOrder = true;
+      for (let i = 1; i < positions.length; i++) {
+        if (positions[i] <= positions[i - 1]) {
+          errors.push(label + '的编号未按原文顺序：' + ids.join('、'));
+          okOrder = false;
+          break;
+        }
+        if (positions[i] !== positions[i - 1] + 1) {
+          errors.push(label + '的编号不连续：' + ids[i - 1] + ' 与 ' + ids[i] + ' 之间跳号');
+          okOrder = false;
+        }
+      }
+      if (!okOrder) return;
+      if (positions[0] <= prevKpLastPos) {
+        errors.push(label + '在原文中的位置早于上一条知识点，请按原文顺序输出');
+        return;
+      }
+      const first = segList[positions[0]], lastSeg = segList[positions[positions.length - 1]];
+      const content = src.slice(first.start, lastSeg.end).trim();
+      const effLen = content.replace(/\*\*/g, '').replace(/\s+/g, '').length;
+      if (effLen < 6) { errors.push(label + '内容过短（' + effLen + ' 字）'); return; }
+      if (effLen > SEG_KP_MAX_CHARS) { errors.push(label + '内容过长（' + effLen + ' 字，超过 ' + SEG_KP_MAX_CHARS + ' 字），请继续拆分'); return; }
+      const title = String(rk.title || rk.topic || rk.name || '').trim() || (content.slice(0, 24) + (content.length > 24 ? '…' : ''));
+      const sq = String(rk.standalone_question || rk.standaloneQuestion || rk.question || '').trim() || ('请说明：' + title);
+      const tags = Array.isArray(rk.tags) ? rk.tags.map(t => String(t).trim()).filter(Boolean) : [];
+      const kp = { title, content, tags, topic: topicTitle, topicOrder: ti, topicLead: leadText, standaloneQuestion: sq, segmentIds: ids.slice() };
+      prevKpLastPos = positions[positions.length - 1];
+      topicKps.push(kp);
+      items.push(kp);
+    });
+    if (topicKps.length) topics.push({ title: topicTitle, leadIds, leadText, kps: topicKps });
+  });
+
+  const rawSkip = aiObj && (Array.isArray(aiObj.skip) ? aiObj.skip : (Array.isArray(aiObj.skipped) ? aiObj.skipped : [])) || [];
+  rawSkip.forEach(sk => {
+    if (!sk) return;
+    const rawSeg = (typeof sk === 'object') ? (sk.segments || sk.segment_ids || sk.segmentIds || sk.ids || sk.id || '') : sk;
+    const ids = normIds(rawSeg);
+    const reason = String((typeof sk === 'object' && (sk.reason || sk.why)) || '非考点').trim() || '非考点';
+    ids.forEach(id => { if (claim(id, 'skip')) skipped.push({ id, reason }); });
+  });
+
+  const autoSkipped = [];
+  for (const [id, info] of byId.entries()) {
+    if (used.has(id)) continue;
+    if (isAutoSkipSegmentText(info.seg.text)) {
+      used.set(id, '程序自动跳过');
+      autoSkipped.push({ id, text: info.seg.text, reason: '结构标题/页码/版式标记' });
+    } else {
+      errors.push('漏掉编号 ' + id + '（' + String(info.seg.text).slice(0, 18) + '）');
+    }
+  }
+  if (!items.length) errors.push('没有解析到任何合格知识点');
+  return {
+    ok: errors.length === 0,
+    errors,
+    topics,
+    items,
+    skipped: skipped.concat(autoSkipped),
+    stats: { segments: segList.length, topics: topics.length, knowledgePoints: items.length, skipped: skipped.length + autoSkipped.length, autoSkipped: autoSkipped.length }
+  };
+}
 
 function parseSplitResult(aiObj) {
   const rawList = Array.isArray(aiObj) ? aiObj
@@ -2759,43 +3197,59 @@ async function callDeepSeekAPI(userText, onChunk, images) {
   }
 }
 
-// 阶段 1：只让模型拆知识点清单，不生成题目
+// 阶段 1：先把原文切成带编号的句段，模型只输出编号分组；程序按编号还原并校验
 async function callSplitKnowledgePoints(userText, onChunk) {
   if (!settings.apiKey) throw new Error('请先在「设置」页填写 API Key');
   const model = settings.model || 'deepseek-chat';
-  const { content, raw, finishReason } = await streamChatCompletion({
-    model,
-    messages: [
-      { role: 'system', content: SPLIT_SYSTEM_PROMPT },
-      { role: 'user', content: `请把以下资料拆成知识点：\n\n${userText}` }
-    ],
-    temperature: 0.2,
-    max_tokens: 2048,
-    response_format: { type: 'json_object' },
-    stream: true
-  }, onChunk);
-  if (!content || !content.trim()) {
-    const err = new Error(`拆分知识点返回空内容${finishReason ? '（finish_reason: ' + finishReason + '）' : ''}`);
-    err.retryable = true;
-    err.finishReason = finishReason || '';
+  const cleanText = String(userText || '').replace(/^\[接上文[^\]]*\]\s*/, '');
+  const segments = splitTextSegments(cleanText);
+  if (!segments.length) {
+    const err = new Error('拆分知识点失败：资料中没有可识别的句段');
+    err.retryable = false;
     throw err;
   }
-  let obj;
-  try {
-    obj = safeParseJSON(content, raw);
-  } catch (e) {
-    e.apiParseError = true;
-    e.finishReason = finishReason || e.finishReason || '';
-    throw e;
+  const baseMsg = `请按编号把以下资料拆成知识点（只能引用每行前面的编号，不要自己改写或输出原文）：\n\n${formatSegmentsForPrompt(segments)}`;
+  let correction = '';
+  let lastErr = null;
+  // 分组没通过原文校验时，把具体错误反馈给模型修正一次；仍失败再交由上层拆小重试
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const userMsg = baseMsg + (correction ? '\n\n' + correction : '');
+    const { content, raw, finishReason } = await streamChatCompletion({
+      model,
+      messages: [
+        { role: 'system', content: SEGMENT_SPLIT_SYSTEM_PROMPT },
+        { role: 'user', content: userMsg }
+      ],
+      temperature: 0.2,
+      max_tokens: 4096,
+      response_format: { type: 'json_object' },
+      stream: true
+    }, onChunk);
+    if (!content || !content.trim()) {
+      const err = new Error(`拆分知识点返回空内容${finishReason ? '（' + finishReason + '）' : ''}`);
+      err.retryable = true;
+      err.finishReason = finishReason || '';
+      throw err;
+    }
+    let obj;
+    try {
+      obj = safeParseJSON(content, raw);
+    } catch (e) {
+      e.apiParseError = true;
+      e.finishReason = finishReason || e.finishReason || '';
+      throw e;
+    }
+    const parsed = parseSegmentSplitResult(obj, segments, cleanText);
+    if (parsed.ok) return parsed.items;
+    lastErr = new Error('拆分结果未通过原文校验：' + parsed.errors.slice(0, 4).join('；'));
+    lastErr.retryable = true;
+    lastErr.finishReason = finishReason || '';
+    lastErr.splitErrors = parsed.errors;
+    correction = '你上一次的分组没有通过程序校验，错误如下：\n- ' + parsed.errors.slice(0, 8).join('\n- ') +
+      '\n请只修正分组后重新输出完整 JSON：只能使用上面给出的编号，所有编号恰好出现一次，' +
+      '每条知识点的 segments 按原文顺序连续且内容不超过 ' + SEG_KP_MAX_CHARS + ' 字；不要解释，不要输出原文。';
   }
-  const list = parseSplitResult(obj);
-  if (!list.length) {
-    const err = new Error('拆分知识点返回的 JSON 里没有知识点');
-    err.retryable = true;
-    err.finishReason = finishReason || '';
-    throw err;
-  }
-  return list;
+  throw lastErr;
 }
 
 // 阶段 2：只给一条知识点出题，复用原来的完整出题提示词
@@ -2980,6 +3434,9 @@ function parseAIResult(aiResult) {
       id: uid(),
       content: raw.content || '',
       tags: raw.tags || [],
+      title: raw.title ? String(raw.title).trim() : '',
+      topic: raw.topic ? String(raw.topic).trim() : '',
+      standaloneQuestion: (raw.standalone_question || raw.standaloneQuestion) ? String(raw.standalone_question || raw.standaloneQuestion).trim() : '',
       questions: {
         choice: (raw.questions?.choice || []).map(q => ({ id: uid(), type: 'choice', text: q.text, options: q.options, answer: q.answer, explanation: q.explanation || '', streak: 0, understandOnly: false })),
         fill_blank: (raw.questions?.fill_blank || []).map(q => ({ id: uid(), type: 'fill_blank', text: q.text, answer: q.answer, explanation: q.explanation || '', blanks: q.blanks || null, streak: 0, understandOnly: false })),
@@ -3829,9 +4286,9 @@ function submitSharedGroup(isForgot) {
     }
   });
 
-  showFeedback(isCorrect, '', sharedAnswerString(q), tier);
+  showFeedback(isCorrect, '', sharedChoiceDisplay(q), tier);
   const fb = document.getElementById('feedback');
-  const groupAns = sharedAnswerString(q);
+  const groupAns = sharedChoiceDisplay(q);
   let extra = `<div style="font-size:.85rem;margin-top:4px;">答对 ${g.right}/${g.total} 小题</div>`;
   if (isCorrect && groupAns) extra += `<div style="font-size:.85rem;margin-top:4px;">正确答案：${escapeHtml(groupAns)}</div>`;
   const exps = (q.subs || []).map((s, i) => s.explanation
@@ -4548,32 +5005,24 @@ function viewKPQuestions(kpId) {
           </div>`;
       } else if (t.key === 'choice' && isClozeGroup(q)) {
         // 题组式完型填空：每个空各有一组选项，答案按自己的字母回显
-        const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
         answerHtml = (q.subs || []).map((s, i) => {
           const idx = clozeSubAnswerIdx(s);
           const no = s.subNo || ('(' + (i + 1) + ')');
+          const optTxt = idx >= 0 ? (s.options || [])[idx] : '';
           return `<div style="font-size:.82rem;margin-top:2px;">${escapeHtml(no)}
-            <span style="color:var(--success);">→ ${idx >= 0 ? letters[idx] + '（' + escapeHtml((s.options || [])[idx] || '') + '）' : '（未定）'}</span></div>`;
+            <span style="color:var(--success);">→ ${idx >= 0 ? optionLetterAt(idx) + '．' + escapeHtml(optTxt || '') : '（未定）'}</span></div>`;
         }).join('');
       } else if (isShared) {
-        const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
         const opts = (q.options || []).map(normOptionText);
-        const groupLine = `<div style="font-size:.82rem;margin-top:2px;color:var(--success);">整组答案：<strong>${escapeHtml(sharedAnswerString(q))}</strong></div>`;
+        const groupLine = `<div style="font-size:.82rem;margin-top:2px;color:var(--success);">整组答案：<strong>${escapeHtml(sharedChoiceDisplay(q))}</strong></div>`;
         answerHtml = groupLine + (q.subs || []).map((s, i) => {
           const idx = sharedSubAnswerIdx(q, s);
           const no = s.subNo || ('(' + (i + 1) + ')');
           return `<div style="font-size:.82rem;margin-top:2px;">${escapeHtml(no)} ${escapeHtml(s.text || '')}
-            <span style="color:var(--success);">→ ${idx >= 0 ? letters[idx] + '（' + escapeHtml(opts[idx] || '') + '）' : '（未定）'}</span></div>`;
+            <span style="color:var(--success);">→ ${idx >= 0 ? optionLetterAt(idx) + '．' + escapeHtml(opts[idx] || '') : '（未定）'}</span></div>`;
         }).join('');
       } else if (t.key === 'choice') {
-        if (isMulti) {
-          const texts = multiAnswerTexts(q);
-          const letters = answerLettersOf(q, texts);
-          answerHtml = `<span style="color:var(--success);">✓ ${escapeHtml(letters.join('、'))}（${escapeHtml(texts.join('；'))}）</span>`;
-        } else {
-          const ans = (q.answer || '').replace(/^[A-Za-z][\.．\、\)）]\s*/, '').trim();
-          answerHtml = `<span style="color:var(--success);">✓ ${escapeHtml(ans)}</span>`;
-        }
+        answerHtml = `<span style="color:var(--success);">✓ ${escapeHtml(choiceCorrectDisplay(q))}</span>`;
       } else {
         answerHtml = (q.parts && q.parts.length && q.partsAnswers)
           ? subPartsAnswerHtml(q)
@@ -4609,7 +5058,7 @@ function viewKPQuestions(kpId) {
   overlay.innerHTML = `
     <div class="qv-card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <h3 style="margin:0;">🔍 ${escapeHtml((kp.content||'').slice(0, 50))}${(kp.content||'').length > 50 ? '...' : ''}</h3>
+        <h3 style="margin:0;">🔍 ${escapeHtml(kpDisplayTitle(kp, '(未命名)').slice(0, 50))}${kpDisplayTitle(kp, '').length > 50 ? '...' : ''}</h3>
         <div style="display:flex;gap:8px;">
           ${kp.drill
             ? `<button class="btn btn-sm btn-primary" onclick="document.getElementById('qvOverlay').remove();startDrill(${jsStr(kp.id)},'seq')">▶ 练这组</button>`
@@ -5068,13 +5517,14 @@ function renderKPItem(list, kp) {
       : '';
     div.innerHTML = `
       <div class="kp-info" style="cursor:pointer;" onclick="viewKPQuestions(${jsStr(kp.id)})" title="点击查看这一组的全部题目">
-        <div class="kp-content">${escapeHtml(kp.content || (Array.isArray(kp.tags) ? kp.tags.join(' · ') : '') || '(未命名)')}</div>
+        <div class="kp-content">${escapeHtml(kpDisplayTitle(kp))}</div>
         <div class="kp-meta">
           <span class="ex-badge ok">练习组</span> · ${totalQ} 题 · 已作答 ${s.seen}/${answerableTotal}（完成首轮） · 已掌握 ${s.mastered}/${answerableTotal}（全对达标） · ${s.rounds ? `已刷 ${s.rounds} 轮` : '还没刷过'}${s.wrong ? ` · <span style="color:var(--danger);">错题 ${s.wrong}</span>` : ''}${pendingBadge}
         </div>
       </div>
       <div style="display:flex;gap:6px;flex-shrink:0;">
         <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();startDrill(${jsStr(kp.id)},'seq')">▶ 练这组</button>
+        <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();renameDrillPrompt(${jsStr(kp.id)})" title="只改显示名称，不影响题目和进度">✎ 改名</button>
         <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();resetDrill(${jsStr(kp.id)})">清零记录</button>
         <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="event.stopPropagation();deleteKP(${jsStr(kp.id)})" title="把这一组连同题目、进度一起删掉，不可恢复">🗑 删除</button>
       </div>
@@ -5117,7 +5567,7 @@ function deleteKP(kpId) {
   const kp = p.kps[i];
   const types = ['choice', 'fill_blank', 'short_answer'];
   const totalQ = types.reduce((s, t) => s + ((kp.questions && kp.questions[t]) || []).length, 0);
-  const name = kp.content || (Array.isArray(kp.tags) ? kp.tags : []).join(' · ') || '(未命名)';
+  const name = kpDisplayTitle(kp, '(未命名)');
   if (!confirm('删除「' + name + '」？\n\n这一组 ' + totalQ + ' 题会从题库里彻底移除，做过的记录一起清掉，删了没法恢复。\n（只想不再刷、但留着题目，用「斩杀」）')) return;
 
   // 图片回收：只删这组独占的，别的组还在用的留着
@@ -5637,6 +6087,14 @@ async function genOneKP(item, ki, total, imgs, label, depth, onChunk, onStage, s
     const result = await callOneKPQuestions(item.content, onChunk, subImgs, item.title, siblingTitles);
     const rawKPs = parseAIResult(result);
     const one = mergeKPsToOne(rawKPs, item.content, item.tags);
+    if (one) {
+      if (item.title) one.title = item.title;
+      if (item.topic) one.topic = item.topic;
+      if (item.topicLead) one.topicLead = item.topicLead;
+      if (item.topicOrder !== undefined) one.topicOrder = item.topicOrder;
+      if (item.standaloneQuestion) one.standaloneQuestion = item.standaloneQuestion;
+      if (Array.isArray(item.segmentIds)) one.segmentIds = item.segmentIds.slice();
+    }
     const checked = validateAndRepair(one ? [one] : []);
     if (!checked.kps || checked.kps.length === 0) {
       const err = new Error('这一条知识点没有生成合格题目（可能输出被截断或格式不对）');
@@ -6171,6 +6629,8 @@ function mergeProjectInto(target, srcProject) {
       return;
     }
     mapQRefs(srcKp, origKpId || local.id, local);
+    // 练习组自定义名跟着合并过来，但不覆盖本机已经改过的名字
+    if (!local.name && srcKp.name) local.name = srcKp.name;
     mergeProgressItem(local, {
       level: srcKp.currentLevel || 'choice',
       peak: srcKp._peakLevel || null,
@@ -6806,6 +7266,43 @@ async function testConnection() {
 
 let drillState = null;   // { kpId, list:[{type,q}], idx, mode, wrongIds:[], answered:false }
 
+// 练习组显示名：改名只改 kp.name，原 kp.content（导入时的标题/原文）保持不动
+function kpDisplayTitle(kp, fallback) {
+  if (!kp) return fallback || '练习组';
+  const custom = String(kp.name == null ? '' : kp.name).trim();
+  if (custom) return custom;
+  if (kp.content != null && String(kp.content).trim()) return String(kp.content).trim();
+  if (Array.isArray(kp.tags) && kp.tags.length) return kp.tags.join(' · ');
+  return fallback || '练习组';
+}
+
+// 练习组改名：只改显示名，不动题目、进度、收藏夹引用和原 content
+function renameDrillPrompt(kpId) {
+  const p = proj();
+  const kp = (p.kps || []).find(k => k && k.id === kpId);
+  if (!kp || !kp.drill) return;
+  const cur = kpDisplayTitle(kp);
+  const v = prompt('重命名练习组（留空不会保存）：', cur);
+  if (v === null) return;
+  const clean = String(v).trim().slice(0, 60);
+  if (!clean) { toast('名称不能为空', 'warn'); return; }
+  if (clean === cur) return;
+  kp.name = clean;
+  saveData(data);
+  renderDrillList();
+  renderBank();
+  if (typeof drillState !== 'undefined' && drillState && drillState.kpId === kpId) {
+    const headStrong = document.querySelector('#drillHead strong');
+    if (headStrong) headStrong.textContent = clean;
+  }
+  if (typeof examState !== 'undefined' && examState && examState.kpId === kpId) {
+    const examName = document.querySelector('#examHead .exam-kp-name');
+    if (examName) examName.textContent = clean;
+    if (examState.submitted && typeof renderExamResult === 'function') renderExamResult();
+  }
+  toast('已重命名为「' + clean + '」', 'success');
+}
+
 // 一个练习组里的全部题目（按导入时的原题顺序）
 function drillAllQuestions(kp) {
   const out = [];
@@ -6885,15 +7382,17 @@ function renderDrillList() {
     return `
       <div class="drill-item">
         <div class="drill-info">
-          <div class="drill-title">${escapeHtml(kp.content || '练习组')}</div>
+          <div class="drill-title">${escapeHtml(kpDisplayTitle(kp))}</div>
           <div class="drill-meta">${badges}</div>
         </div>
         <div class="drill-btns">
           <button class="btn btn-sm btn-primary" onclick="startDrill(${jsStr(kp.id)},'seq')" title="${startTitle}">${startLabel}</button>
           <button class="btn btn-sm" onclick="startExam(${jsStr(kp.id)})" title="整份原题重做：计时、交卷、算总分">📝 模拟考试</button>
+          ${hist.length ? `<button class="btn btn-sm btn-ghost" onclick="openDrillExamHistory(${jsStr(kp.id)})" title="查看历次模拟考试并回看答卷">📜 模考记录${hist.length > 1 ? '（' + hist.length + '）' : ''}</button>` : ''}
           ${s.wrong ? `<button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'wrong')" title="只刷这一组里做错过的题">🔁 只练错题</button>` : ''}
           ${(s.wrong + s.partial) ? `<button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'weak')" title="只刷做错或没全对的题，全对的跳过">🎯 只练没全对的</button>` : ''}
           <button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'random')" title="打乱题目顺序再刷，防止靠位置记住答案">🔀 乱序</button>
+          <button class="btn btn-sm btn-ghost" onclick="renameDrillPrompt(${jsStr(kp.id)})" title="只改显示名称，不影响题目和进度">✎ 改名</button>
           <button class="btn btn-sm btn-ghost" onclick="viewKPQuestions(${jsStr(kp.id)})" title="查看这一组所有题目和参考答案">查看题目</button>
           <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="deleteKP(${jsStr(kp.id)})" title="把这一组连同题目、进度一起删掉，不可恢复">🗑</button>
         </div>
@@ -7270,7 +7769,7 @@ function renderDrillQuestion() {
   const origNo = (typeof cur.orig === 'number' ? cur.orig : st.idx) + 1;
   const posText = cur.retry ? `↻ 重做 · 原第 ${origNo} 题` : `第 ${origNo} 题`;
   const modeText = st.mode === 'wrong' ? ' · 只练错题' : st.mode === 'random' ? ' · 乱序' : st.mode === 'weak' ? ' · 只练没全对的' : '';
-  const srcTitle = folder ? ('📁 ' + (folder.name || '收藏夹')) : (kp.content || '练习组');
+  const srcTitle = folder ? ('📁 ' + (folder.name || '收藏夹')) : kpDisplayTitle(kp);
   const favBtn = (qKp && q.id && typeof favDrillButtonHtml === 'function') ? favDrillButtonHtml(qKp.id, q.id) : '';
   const progLabel = folder
     ? `夹内进度：${favFolderProgressText(proj(), folder)}`
@@ -7607,7 +8106,7 @@ function drillSubmitShared(isForgot) {
   });
 
   drillRecord(q, isCorrect, tier);
-  drillShowFeedback(isCorrect, q, sharedAnswerString(q), tier);
+  drillShowFeedback(isCorrect, q, sharedChoiceDisplay(q), tier);
   const fb = document.getElementById('drillFeedback');
   fb.innerHTML += `<div style="font-size:.85rem;">答对 ${g.right}/${g.total} 小题</div>`;
   const exps = (q.subs || []).map((s, i) => s.explanation
@@ -7648,7 +8147,7 @@ function drillSubmitCloze(isForgot) {
   });
 
   drillRecord(q, isCorrect, tier);
-  drillShowFeedback(isCorrect, q, clozeAnswerString(q), tier);
+  drillShowFeedback(isCorrect, q, clozeChoiceDisplay(q), tier);
   const fb = document.getElementById('drillFeedback');
   fb.innerHTML += `<div style="font-size:.85rem;">答对 ${g.right}/${g.total} 空</div>`;
 }
@@ -7745,7 +8244,7 @@ function drillFinishRound() {
   box.innerHTML = `
     <h3 style="margin-bottom:8px;">🎉 这一轮刷完了</h3>
     <p style="color:var(--text-secondary);font-size:.9rem;margin-bottom:12px;">
-      ${escapeHtml(kp.content || '练习组')} · 第 ${kp.drillRounds} 轮 · ${parts.join(' · ')}
+      ${escapeHtml(kpDisplayTitle(kp))} · 第 ${kp.drillRounds} 轮 · ${parts.join(' · ')}
     </p>
     <p style="color:var(--text-muted);font-size:.8rem;margin-bottom:12px;">本组进度：已作答 ${s.seen}/${answerableTotal}（完成首轮） · 已掌握 ${s.mastered}/${answerableTotal}（全对达标）。下一轮排序：错题 → 部分对 → 未作答 → 已掌握。</p>
     <div class="btn-row">
@@ -9842,33 +10341,25 @@ function favDeleteFolder(id) {
 function favQuestionAnswerHtml(type, q) {
   if (q.needsAnswer) return '<span class="ex-badge pending">待补答案</span>';
   if (type === 'choice' && isClozeGroup(q)) {
-    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     return (q.subs || []).map((s, i) => {
       const idx = clozeSubAnswerIdx(s);
       const no = s.subNo || ('(' + (i + 1) + ')');
       return `<div style="font-size:.82rem;margin-top:2px;">${escapeHtml(no)}
-        <span style="color:var(--success);">→ ${idx >= 0 ? letters[idx] + '（' + escapeHtml((s.options || [])[idx] || '') + '）' : '（未定）'}</span></div>`;
+        <span style="color:var(--success);">→ ${idx >= 0 ? optionLetterAt(idx) + '．' + escapeHtml((s.options || [])[idx] || '') : '（未定）'}</span></div>`;
     }).join('');
   }
   if (type === 'choice' && isSharedGroup(q)) {
-    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     const opts = (q.options || []).map(normOptionText);
-    const groupLine = `<div style="font-size:.82rem;margin-top:2px;color:var(--success);">整组答案：<strong>${escapeHtml(sharedAnswerString(q))}</strong></div>`;
+    const groupLine = `<div style="font-size:.82rem;margin-top:2px;color:var(--success);">整组答案：<strong>${escapeHtml(sharedChoiceDisplay(q))}</strong></div>`;
     return groupLine + (q.subs || []).map((s, i) => {
       const idx = sharedSubAnswerIdx(q, s);
       const no = s.subNo || ('(' + (i + 1) + ')');
       return `<div style="font-size:.82rem;margin-top:2px;">${escapeHtml(no)} ${escapeHtml(s.text || '')}
-        <span style="color:var(--success);">→ ${idx >= 0 ? letters[idx] + '（' + escapeHtml(opts[idx] || '') + '）' : '（未定）'}</span></div>`;
+        <span style="color:var(--success);">→ ${idx >= 0 ? optionLetterAt(idx) + '．' + escapeHtml(opts[idx] || '') : '（未定）'}</span></div>`;
     }).join('');
   }
   if (type === 'choice') {
-    if (isMultiQuestion(q)) {
-      const texts = multiAnswerTexts(q);
-      const letters = answerLettersOf(q, texts);
-      return `<span style="color:var(--success);">✓ ${escapeHtml(letters.join('、'))}（${escapeHtml(texts.join('；'))}）</span>`;
-    }
-    const ans = String(q.answer || '').replace(/^[A-Za-z][\.．、\)）]\s*/, '').trim();
-    return `<span style="color:var(--success);">✓ ${escapeHtml(ans)}</span>`;
+    return `<span style="color:var(--success);">✓ ${escapeHtml(choiceCorrectDisplay(q))}</span>`;
   }
   if (q.parts && q.parts.length && q.partsAnswers) return subPartsAnswerHtml(q);
   return `<span style="color:var(--success);">✓ ${escapeHtml(q.answer || '')}</span>`;
@@ -9893,7 +10384,7 @@ function viewFavFolder(folderId) {
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;">
         <div>
           <span class="qv-q-type ${cls}">${escapeHtml(questionTypeLabel(it.type, q))}${q.understandOnly ? ' (了解)' : ''}</span>
-          <span style="font-size:.72rem;color:var(--text-muted);">来自 ${escapeHtml((it.kp && it.kp.content) || '练习组')}</span>
+          <span style="font-size:.72rem;color:var(--text-muted);">来自 ${escapeHtml(kpDisplayTitle(it.kp, '练习组'))}</span>
         </div>
         <button class="btn btn-sm btn-ghost" onclick="favRemoveFromFolder(${jsStr(folder.id)},${jsStr(it.kpId)},${jsStr(q.id)})" title="从收藏夹移出，不影响题库">移出</button>
       </div>
@@ -11405,21 +11896,19 @@ function examAnswerText(q, a) {
     return (q.subs || []).map((s, i) => {
       const opts = (s.options || []).map(normOptionText);
       const idx = (ans.shared || [])[i];
-      return (s.subNo || ('(' + (i + 1) + ')')) + (idx >= 0 ? letters[idx] + '（' + (opts[idx] || '') + '）' : ' 没选');
+      return (s.subNo || ('(' + (i + 1) + ')')) + (idx >= 0 ? optionLetterAt(idx) + '．' + (opts[idx] || '') : ' 没选');
     }).join('；');
   }
   if (q.type === 'choice' && isSharedGroup(q)) {
     const opts = (q.options || []).map(normOptionText);
-    const parts = (q.subs || []).map((s, i) => {
+    return (q.subs || []).map((s, i) => {
       const idx = (ans.shared || [])[i];
-      return (s.subNo || ('(' + (i + 1) + ')')) + (idx >= 0 ? letters[idx] + '（' + (opts[idx] || '') + '）' : ' 没选');
-    });
-    return parts.join('；');
+      return (s.subNo || ('(' + (i + 1) + ')')) + (idx >= 0 ? optionLetterAt(idx) + '．' + (opts[idx] || '') : ' 没选');
+    }).join('；');
   }
   if (q.type === 'choice') {
-    const opts = (q.options || []).map(normOptionText);
-    const picked = (ans.picked || []).map(L => L + '（' + (opts[letters.indexOf(L)] || '') + '）');
-    return picked.length ? picked.join('、') : '没选';
+    const idxs = choicePickedIndices(q, ans.picked);
+    return idxs.length ? choiceIndicesText(q, idxs, '、') : '没选';
   }
   if (q.type === 'fill_blank') {
     const blanks = q.blanks || [];
@@ -11433,6 +11922,200 @@ function examAnswerText(q, a) {
     }).join('；');
   }
   return String(ans.text || '').trim() || '未作答';
+}
+
+// 选择题参考答案统一格式：字母只作索引，必须跟当前卷面的选项原文成对出现
+function examCorrectAnswerText(q) {
+  if (!q) return '';
+  if (q.type === 'choice' && isClozeGroup(q)) return clozeChoiceDisplay(q) || (q.answer || '（原文没给答案）');
+  if (q.type === 'choice' && isSharedGroup(q)) return sharedChoiceDisplay(q) || (q.answer || '（原文没给答案）');
+  if (q.type === 'choice') return choiceCorrectDisplay(q) || (q.answer || '（原文没给答案）');
+  return String(q.answer || '') || '（原文没给答案）';
+}
+
+// 模拟考试的行归属：历史答卷也按行上的 kpId 找原练习组，不依赖当前 examState
+function examRowKpOf(r, fallbackKp) {
+  if (r && r.kpId) {
+    const hit = (proj().kps || []).find(k => k && k.id === r.kpId);
+    if (hit) return hit;
+  }
+  return fallbackKp || null;
+}
+
+// 把一次交卷结果压成可长期保存的作答记录（题目快照另存，避免重复膨胀）
+function attemptRowFromResultRow(r) {
+  const q = (r && r.q) || {};
+  const view = (r && r.view) || null;
+  const sc = (r && r.sc) || {};
+  const row = {
+    qid: q.id || '',
+    kpId: (r && r.kpId) || '',
+    type: q.type || '',
+    optOrder: view && Array.isArray(view._optOrder) ? view._optOrder.slice() : null,
+    a: JSON.parse(JSON.stringify((r && r.a) || {})),
+    sc: {
+      earned: sc.earned,
+      full: sc.full,
+      tier: sc.tier,
+      auto: sc.auto,
+      note: sc.note || ''
+    },
+    selfTier: (r && r.selfTier) || null,
+    selfRatio: r && r.selfRatio !== undefined ? r.selfRatio : null
+  };
+  if (sc.correctIdx !== undefined) row.sc.correctIdx = sc.correctIdx;
+  if (sc.pickedIdx !== undefined) row.sc.pickedIdx = sc.pickedIdx;
+  if (Array.isArray(sc.blankResults)) row.sc.blankResults = sc.blankResults.slice();
+  return row;
+}
+
+function attemptRowsFromResult(res) {
+  return ((res && res.rows) || []).map(attemptRowFromResultRow);
+}
+
+function attemptRowTier(row) {
+  if (!row) return '';
+  return row.selfTier || (row.sc && row.sc.tier) || row.tier || '';
+}
+
+function attemptBadCount(attempt) {
+  const rows = (attempt && attempt.rows) || [];
+  return rows.filter(r => {
+    const t = attemptRowTier(r);
+    return t === 'wrong' || t === 'partial';
+  }).length;
+}
+
+// 历史作答记录 → 结果页可直接渲染的结构：优先用当时的题目快照，缺失时再回退当前题库
+function attemptResFromStored(attempt, snaps, fallbackKp) {
+  const rows = ((attempt && attempt.rows) || []).map(row => {
+    let q = null;
+    if (row.qid) {
+      if (snaps && snaps[row.qid]) q = snaps[row.qid];
+      if (!q && typeof paperFindQuestion === 'function') {
+        const hit = paperFindQuestion(row.qid);
+        if (hit) q = hit.q;
+      }
+    }
+    if (!q) return {
+      missing: true, row, q: null, view: null, kpId: row.kpId || '',
+      a: row.a || {}, sc: row.sc || { earned: 0, full: 0, tier: 'wrong', auto: true, note: '' },
+      selfTier: row.selfTier || null, selfRatio: row.selfRatio
+    };
+    // 快照存的是原始题，按当时保存的选项顺序还原成卷面视图
+    let view = null;
+    if (Array.isArray(row.optOrder) && typeof paperShuffleView === 'function') {
+      view = paperShuffleView(q, null, row.optOrder);
+    }
+    return {
+      q, view, kpId: row.kpId || (fallbackKp && fallbackKp.id) || '',
+      a: row.a || {},
+      sc: row.sc || { earned: 0, full: 0, tier: 'wrong', auto: true, note: '' },
+      selfTier: row.selfTier || null, selfRatio: row.selfRatio
+    };
+  });
+  return {
+    at: (attempt && attempt.at) || 0,
+    seconds: (attempt && attempt.seconds) || 0,
+    rows,
+    totalFull: attempt && attempt.full !== undefined ? attempt.full : rows.reduce((s, r) => s + ((r.sc && r.sc.full) || 0), 0),
+    selfPending: (attempt && attempt.selfPending) || 0
+  };
+}
+
+function examDateTime(ts) {
+  const d = new Date(ts || Date.now());
+  return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+// 结果页/答卷回顾的选项列表：显示当前卷面全部选项，标出正确项与我的选择
+function reviewChoiceOptionsHtml(q, a) {
+  if (!q || q.type !== 'choice') return '';
+  const ans = a || {};
+  if (isSharedGroup(q)) {
+    const opts = (q.options || []).map(normOptionText);
+    const optHtml = opts.map((o, i) => `<div class="review-opt"><span class="opt-letter">${optionLetterAt(i)}</span><span>${escapeHtml(o)}</span></div>`).join('');
+    const subs = (q.subs || []).map((s, i) => `<div class="review-sub-line">${escapeHtml((s.subNo || ('(' + (i + 1) + ')')) + ' ' + (s.text || ''))}</div>`).join('');
+    return `<div class="review-opt-list">${optHtml}</div>${subs}`;
+  }
+  if (isClozeGroup(q)) {
+    return (q.subs || []).map((s, i) => {
+      const opts = (s.options || []).map(normOptionText);
+      const ci = clozeSubAnswerIdx(s);
+      const pi = Number((ans.shared || [])[i]);
+      const optHtml = opts.map((o, k) => {
+        const isC = k === ci;
+        const isP = k === pi;
+        return `<div class="review-opt${isC ? ' is-correct' : ''}${isP ? ' is-picked' : ''}"><span class="opt-letter">${optionLetterAt(k)}</span><span>${escapeHtml(o)}</span>${isC ? '<span class="review-opt-tag correct">正确答案</span>' : ''}${isP ? '<span class="review-opt-tag mine">我的选择</span>' : ''}</div>`;
+      }).join('');
+      return `<div class="review-sub-block"><div class="review-sub-line">${escapeHtml((s.subNo || ('(' + (i + 1) + ')')) + ' 第 ' + (i + 1) + ' 空')}</div><div class="review-opt-list">${optHtml}</div></div>`;
+    }).join('');
+  }
+  const opts = (q.options || []).map(normOptionText);
+  const correctIdx = choiceCorrectIndices(q);
+  const pickedIdx = choicePickedIndices(q, ans.picked);
+  const optHtml = opts.map((o, i) => {
+    const isC = correctIdx.includes(i);
+    const isP = pickedIdx.includes(i);
+    return `<div class="review-opt${isC ? ' is-correct' : ''}${isP ? ' is-picked' : ''}"><span class="opt-letter">${optionLetterAt(i)}</span><span>${escapeHtml(o)}</span>${isC ? '<span class="review-opt-tag correct">正确答案</span>' : ''}${isP ? '<span class="review-opt-tag mine">我的选择</span>' : ''}</div>`;
+  }).join('');
+  return `<div class="review-opt-list">${optHtml}</div>`;
+}
+
+// 结果页、当前答卷、历史答卷共用同一套逐题渲染（历史回顾不显示主观题给分输入框）
+function examRowsHtml(res, opts) {
+  const o = opts || {};
+  const onlyBad = !!o.onlyBad;
+  const editable = !!o.editable;
+  const fallbackKp = o.kp || null;
+  const rowsHtml = ((res && res.rows) || []).map((r, i) => {
+    const tier = r.selfTier || (r.sc && r.sc.tier);
+    if (onlyBad && !(tier === 'wrong' || tier === 'partial')) return '';
+    if (r.missing || !r.q) {
+      return `<div class="exam-row">
+        <div class="exam-row-head">
+          <span class="question-type-badge">题目已不在题库中</span>
+          <span style="font-size:.8rem;color:var(--text-muted);">第 ${i + 1} 题</span>
+        </div>
+        <div class="exam-ans">这是旧版记录或题目已被删除，只能保留当时的作答摘要。</div>
+      </div>`;
+    }
+    const q = r.view || r.q;
+    const rkp = examRowKpOf(r, fallbackKp);
+    const typeLabel = questionTypeLabel(q.type, q);
+    const mine = examAnswerText(q, r.a);
+    const right = q.type === 'short_answer' && q.parts && q.parts.length && q.partsAnswers
+      ? subPartsAnswerHtml(q)
+      : escapeHtml(examCorrectAnswerText(q));
+    const scoreLine = r.sc.auto
+      ? `<span class="exam-score ${r.sc.tier}">${fmtScore(r.sc.earned)} / ${fmtScore(r.sc.full)} 分</span>`
+      : (r.selfTier
+        ? `<span class="exam-score ${r.selfTier}">已给分（${tierLabel(r.selfTier)}）· ${fmtScore(r.sc.earned)} / ${fmtScore(r.sc.full)} 分</span>`
+        : `<span class="exam-score pending">待给分 · 满分 ${fmtScore(r.sc.full)}</span>`);
+    const selfBtns = (editable && !r.sc.auto) ? `
+      <div class="btn-row" style="margin-top:8px;align-items:center;">
+        <span style="font-size:.82rem;color:var(--text-muted);">对照参考答案给自己填分（0 ~ ${fmtScore(r.sc.full)} 分，踩中得分点就给分，答错不倒扣）：</span>
+        <input type="number" id="examSelf-${escapeHtml(q.id)}" class="exam-self-input" min="0" max="${fmtScore(r.sc.full)}" step="0.5" value="${r.selfTier ? fmtScore(r.sc.earned) : ''}" placeholder="0~${fmtScore(r.sc.full)}" onchange="examSelfCustom(${jsStr(q.id)})">
+        <span style="font-size:.82rem;color:var(--text-muted);">/ ${fmtScore(r.sc.full)} 分</span>
+      </div>` : '';
+    const optsHtml = reviewChoiceOptionsHtml(q, r.a);
+    return `<div class="exam-row">
+      <div class="exam-row-head">
+        <span class="question-type-badge ${badgeClass(q.type, q)}">${escapeHtml(typeLabel)}</span>
+        <span style="font-size:.8rem;color:var(--text-muted);">第 ${i + 1} 题${q.num ? ' · 原题号 ' + escapeHtml(q.num) : ''}</span>
+        ${scoreLine}
+      </div>
+      ${(q.type === 'short_answer' && q.parts && q.parts.length) ? stemPartsHtml(q, questionImagesHtml(q, rkp)) : `<div class="question-text">${escapeHtml(q.text)}</div>${questionImagesHtml(q, rkp)}`}
+      ${optsHtml}
+      <div class="exam-ans"><span class="exam-ans-label">我的作答</span>${escapeHtml(mine)}</div>
+      <div class="exam-ans"><span class="exam-ans-label">参考答案</span>${right}</div>
+      ${r.sc.note ? `<div style="font-size:.8rem;color:var(--text-muted);">${escapeHtml(r.sc.note)}</div>` : ''}
+      ${q.explanation ? `<div style="font-size:.85rem;color:var(--text-secondary);margin-top:4px;">解析：${escapeHtml(q.explanation)}</div>` : ''}
+      ${q.knowledge ? `<div style="font-size:.8rem;color:var(--text-muted);margin-top:4px;">知识点：${escapeHtml(q.knowledge)}</div>` : ''}
+      ${selfBtns}
+    </div>`;
+  }).filter(Boolean).join('');
+  return rowsHtml || (onlyBad ? '<p style="color:var(--text-muted);padding:16px 0;">这一次没有做错或没全对的题。</p>' : '');
 }
 
 // 某一道题属于哪个练习组。单组考试整卷同一个组；随机卷每道题各回各家
@@ -11466,6 +12149,7 @@ function startExam(kpId) {
   drillState = null;
   examState = {
     kpId, list, idx: 0, answers: {},
+    attemptId: uid(),
     startedAt: Date.now(), elapsedMs: 0, submitted: false, result: null, timer: null
   };
   document.getElementById('drillCard').style.display = 'none';
@@ -11602,7 +12286,7 @@ function renderExamQuestion() {
   const fullScore = st.list.reduce((s, x) => s + examFullScore(x.view || x.q), 0);
   const headName = st.paper
     ? '🎲 ' + escapeHtml(st.paper.title || (st.paper.cfg && st.paper.cfg.title) || '随机卷')
-    : escapeHtml((kp && kp.content) || '练习组');
+    : escapeHtml(kpDisplayTitle(kp, '练习组'));
 
   document.getElementById('examHead').innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -11800,6 +12484,7 @@ function examSubmit(force) {
 
   st.result = {
     at: Date.now(),
+    attemptId: st.attemptId || (st.attemptId = uid()),
     seconds: Math.floor(usedMs / 1000),
     rows,
     totalFull: rows.reduce((s, r) => s + r.sc.full, 0),
@@ -11826,15 +12511,27 @@ function examResultScore(res) {
 
 function pushExamHistory(kp, res) {
   if (!Array.isArray(kp.examHistory)) kp.examHistory = [];
+  if (!kp.examSnaps || typeof kp.examSnaps !== 'object' || Array.isArray(kp.examSnaps)) kp.examSnaps = {};
+  (res.rows || []).forEach(r => {
+    if (r.q && r.q.id && !kp.examSnaps[r.q.id]) {
+      const snap = reviewQuestionSnapshot(r.q);
+      if (snap) kp.examSnaps[r.q.id] = snap;
+    }
+  });
   kp.examHistory.push({
-    id: uid(),
+    id: res.attemptId || uid(),
     at: res.at,
     seconds: res.seconds,
     full: res.totalFull,
     score: examResultScore(res),
-    selfPending: res.selfPending
+    selfPending: res.selfPending,
+    rows: attemptRowsFromResult(res)
   });
   while (kp.examHistory.length > 20) kp.examHistory.shift();
+  // 快照只保留还在历史记录里的题，避免删题后越积越多
+  const alive = new Set();
+  kp.examHistory.forEach(h => (h.rows || []).forEach(r => { if (r.qid) alive.add(r.qid); }));
+  Object.keys(kp.examSnaps).forEach(qid => { if (!alive.has(qid)) delete kp.examSnaps[qid]; });
 }
 
 function syncExamHistory() {
@@ -11843,9 +12540,14 @@ function syncExamHistory() {
   if (st.paper) { paperSaveResult(st.paper, st.result); return; }
   const kp = examKp();
   if (!kp || !Array.isArray(kp.examHistory) || !kp.examHistory.length) return;
-  const last = kp.examHistory[kp.examHistory.length - 1];
-  last.score = examResultScore(st.result);
-  last.selfPending = st.result.rows.filter(r => !r.sc.auto && !r.selfTier).length;
+  const hit = kp.examHistory.slice().reverse().find(h => h.id === st.result.attemptId)
+    || kp.examHistory[kp.examHistory.length - 1];
+  if (!hit) return;
+  hit.score = examResultScore(st.result);
+  hit.selfPending = st.result.rows.filter(r => !r.sc.auto && !r.selfTier).length;
+  hit.full = st.result.totalFull;
+  hit.seconds = st.result.seconds;
+  hit.rows = attemptRowsFromResult(st.result);
 }
 
 function renderExamResult() {
@@ -11864,63 +12566,25 @@ function renderExamResult() {
     return t === 'wrong' || t === 'partial';
   }).length;
 
-  const rowsHtml = res.rows.map((r, i) => {
-    const q = r.view || r.q;   // 随机卷的选项可能乱序过，展示按实际给你的那份
-    const rkp = examKpOf(r) || kp;
-    const typeLabel = questionTypeLabel(q.type, q);
-    const mine = examAnswerText(q, r.a);
-    const right = q.type === 'choice' && isClozeGroup(q)
-      ? clozeAnswerString(q)
-      : (q.type === 'choice' && isSharedGroup(q)
-        ? sharedAnswerString(q)
-        : (q.type === 'choice' && isMultiQuestion(q)
-          ? (answerLettersOf(q, multiAnswerTexts(q)).join('、') || q.answer)
-          : (q.answer || '（原文没给答案）')));
-    const rightHtml = (q.type === 'short_answer' && q.parts && q.parts.length && q.partsAnswers)
-      ? subPartsAnswerHtml(q)
-      : escapeHtml(right);
-    const scoreLine = r.sc.auto
-      ? `<span class="exam-score ${r.sc.tier}">${fmtScore(r.sc.earned)} / ${fmtScore(r.sc.full)} 分</span>`
-      : (r.selfTier
-        ? `<span class="exam-score ${r.selfTier}">已给分（${tierLabel(r.selfTier)}）· ${fmtScore(r.sc.earned)} / ${fmtScore(r.sc.full)} 分</span>`
-        : `<span class="exam-score pending">待给分 · 满分 ${fmtScore(r.sc.full)}</span>`);
-    const selfBtns = r.sc.auto ? '' : `
-      <div class="btn-row" style="margin-top:8px;align-items:center;">
-        <span style="font-size:.82rem;color:var(--text-muted);">对照参考答案给自己填分（0 ~ ${fmtScore(r.sc.full)} 分，踩中得分点就给分，答错不倒扣）：</span>
-        <input type="number" id="examSelf-${escapeHtml(q.id)}" class="exam-self-input" min="0" max="${fmtScore(r.sc.full)}" step="0.5" value="${r.selfTier ? fmtScore(r.sc.earned) : ''}" placeholder="0~${fmtScore(r.sc.full)}" onchange="examSelfCustom(${jsStr(q.id)})">
-        <span style="font-size:.82rem;color:var(--text-muted);">/ ${fmtScore(r.sc.full)} 分</span>
-      </div>`;
-    return `<div class="exam-row">
-      <div class="exam-row-head">
-        <span class="question-type-badge ${badgeClass(q.type, q)}">${escapeHtml(typeLabel)}</span>
-        <span style="font-size:.8rem;color:var(--text-muted);">第 ${i + 1} 题${q.num ? ' · 原题号 ' + escapeHtml(q.num) : ''}</span>
-        ${scoreLine}
-      </div>
-      ${(q.type === 'short_answer' && q.parts && q.parts.length) ? stemPartsHtml(q, questionImagesHtml(q, rkp)) : `<div class="question-text">${escapeHtml(q.text)}</div>${questionImagesHtml(q, rkp)}`}
-      <div class="exam-ans"><span class="exam-ans-label">我的作答</span>${escapeHtml(mine)}</div>
-      <div class="exam-ans"><span class="exam-ans-label">参考答案</span>${rightHtml}</div>
-      ${r.sc.note ? `<div style="font-size:.8rem;color:var(--text-muted);">${escapeHtml(r.sc.note)}</div>` : ''}
-      ${q.explanation ? `<div style="font-size:.85rem;color:var(--text-secondary);margin-top:4px;">解析：${escapeHtml(q.explanation)}</div>` : ''}
-      ${q.knowledge ? `<div style="font-size:.8rem;color:var(--text-muted);margin-top:4px;">知识点：${escapeHtml(q.knowledge)}</div>` : ''}
-      ${selfBtns}
-    </div>`;
-  }).join('');
+  const rowsHtml = examRowsHtml(res, { editable: true, kp });
 
   const hist = (!isPaper && kp ? (kp.examHistory || []) : []).slice(-10).reverse().map(h => {
-    const d = new Date(h.at);
-    const when = (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    const when = examDateTime(h.at);
     return `<div class="exam-hist-row">
       <span>${when}</span>
       <span><strong>${fmtScore(h.score)}</strong> / ${fmtScore(h.full)} 分</span>
       <span>用时 ${examFmtTime(h.seconds)}</span>
       ${h.selfPending ? `<span style="color:var(--warning);">还有 ${h.selfPending} 题未给分</span>` : ''}
+      ${Array.isArray(h.rows) && h.rows.length
+        ? `<button class="btn btn-sm btn-ghost" onclick="examViewHistory(${jsStr(kp.id)},${jsStr(h.id)})">查看答卷</button>`
+        : `<span style="font-size:.78rem;color:var(--text-muted);">旧记录（无逐题作答）</span>`}
     </div>`;
   }).join('');
 
   box.innerHTML = `
     <h3 style="margin-bottom:6px;">📝 交卷完成</h3>
     <p style="color:var(--text-secondary);font-size:.9rem;margin-bottom:10px;">
-      ${isPaper ? '🎲 ' + escapeHtml(st.paper.title || (st.paper.cfg && st.paper.cfg.title) || '随机卷') : escapeHtml((kp && kp.content) || '练习组')} · 共 ${res.rows.length} 题 · 用时 ${examFmtTime(res.seconds)}
+      ${isPaper ? '🎲 ' + escapeHtml(st.paper.title || (st.paper.cfg && st.paper.cfg.title) || '随机卷') : escapeHtml(kpDisplayTitle(kp, '练习组'))} · 共 ${res.rows.length} 题 · 用时 ${examFmtTime(res.seconds)}
     </p>
     <div class="exam-summary">
       <div class="exam-sum-item"><div class="num">${fmtScore(score)}</div><div class="lbl">得分 / ${fmtScore(res.totalFull)}</div></div>
@@ -11942,9 +12606,119 @@ function renderExamResult() {
     <h4 style="margin:6px 0;">逐题解析</h4>
     ${rowsHtml}
     ${isPaper
-      ? `<p style="font-size:.85rem;color:var(--text-muted);margin-top:14px;">这份卷子已存进「🎲 卷子记录」，之后可以重做整卷或只重做错的，不用再抽。</p>`
+      ? `<p style="font-size:.85rem;color:var(--text-muted);margin-top:14px;">这份卷子的本次作答已存进「🎲 卷子记录」，之后可以回看答卷、重做整卷或只重做错的。</p>`
       : `<h4 style="margin:14px 0 6px;">成绩历史（最近 ${Math.min(10, (kp.examHistory || []).length)} 次）</h4>
          ${hist || '<p style="font-size:.85rem;color:var(--text-muted);">还没有历史记录</p>'}`}`;
+}
+
+// ── 历史答卷回顾（随机卷和练习组模拟考共用）──
+let examReviewState = null;
+
+function openAttemptReview(attempt, snaps, info) {
+  if (!attempt || !Array.isArray(attempt.rows) || !attempt.rows.length) {
+    toast('这条旧记录只保存了成绩，没有保存逐题作答', 'info');
+    return;
+  }
+  const opts = info || {};
+  examReviewState = {
+    attempt,
+    snaps: snaps || {},
+    info: opts,
+    res: attemptResFromStored(attempt, snaps || {}, opts.kp || null),
+    onlyBad: false
+  };
+  renderAttemptReviewOverlay();
+}
+
+function closeAttemptReview() {
+  examReviewState = null;
+  const ov = document.getElementById('examReviewOverlay');
+  if (ov) ov.remove();
+}
+
+function attemptReviewToggleBad(flag) {
+  if (!examReviewState) return;
+  examReviewState.onlyBad = !!flag;
+  renderAttemptReviewOverlay();
+}
+
+function renderAttemptReviewOverlay() {
+  const st = examReviewState;
+  if (!st) return;
+  let ov = document.getElementById('examReviewOverlay');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'examReviewOverlay';
+    ov.className = 'qv-overlay';
+    document.body.appendChild(ov);
+  }
+  const info = st.info || {};
+  const a = st.attempt;
+  const bad = attemptBadCount(a);
+  const pending = (a.rows || []).filter(r => !r.sc || (!r.sc.auto && !r.selfTier)).length;
+  ov.innerHTML = `<div class="qv-card exam-review-card" role="dialog" aria-label="答卷回顾">
+    <div class="exam-review-head">
+      <div>
+        <h3 style="margin:0 0 4px;">📄 ${escapeHtml(info.title || '答卷回顾')}</h3>
+        <div class="paper-hist-meta">${examDateTime(a.at)} · <strong>${fmtScore(a.score)}</strong> / ${fmtScore(a.full)} 分 · 用时 ${examFmtTime(a.seconds || 0)}${bad ? ` · 错/没全对 ${bad} 题` : ''}${pending ? ` · ${pending} 题未给分` : ''}</div>
+      </div>
+      <div class="btn-row" style="margin:0;flex-wrap:wrap;">
+        ${bad ? `<button class="btn btn-sm btn-ghost" onclick="attemptReviewToggleBad(${!st.onlyBad})">${st.onlyBad ? '显示全部' : '只看错题/没全对'}</button>` : ''}
+        ${info.retryHtml || ''}
+        <button class="btn btn-sm" onclick="closeAttemptReview()">✕ 关闭</button>
+      </div>
+    </div>
+    <div class="exam-review-body">${examRowsHtml(st.res, { editable: false, kp: info.kp || null, onlyBad: st.onlyBad })}</div>
+  </div>`;
+}
+
+function examViewHistory(kpId, histId) {
+  const kp = (proj().kps || []).find(k => k && k.id === kpId);
+  if (!kp) return;
+  const h = (kp.examHistory || []).find(x => x && x.id === histId);
+  if (!h) return;
+  openAttemptReview(h, kp.examSnaps || {}, {
+    title: kpDisplayTitle(kp, '练习组') + ' · 模拟考试',
+    kp,
+    retryHtml: `<button class="btn btn-sm btn-primary" onclick="closeAttemptReview();startExam(${jsStr(kp.id)})">🔁 再做一遍</button>`
+  });
+}
+
+function openDrillExamHistory(kpId) {
+  const kp = (proj().kps || []).find(k => k && k.id === kpId);
+  if (!kp) return;
+  const hist = (kp.examHistory || []).slice().reverse();
+  let ov = document.getElementById('drillHistOverlay');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'drillHistOverlay';
+    ov.className = 'qv-overlay';
+    document.body.appendChild(ov);
+  }
+  const rows = hist.map(h => {
+    const bad = Array.isArray(h.rows) ? attemptBadCount(h) : 0;
+    return `<div class="exam-hist-row">
+      <span>${examDateTime(h.at)}</span>
+      <span><strong>${fmtScore(h.score)}</strong> / ${fmtScore(h.full)} 分</span>
+      <span>用时 ${examFmtTime(h.seconds || 0)}</span>
+      ${h.rows ? `<span>错/没全对 ${bad} 题</span>` : '<span style="color:var(--text-muted);">旧记录</span>'}
+      ${Array.isArray(h.rows) && h.rows.length
+        ? `<button class="btn btn-sm btn-ghost" onclick="examViewHistory(${jsStr(kp.id)},${jsStr(h.id)})">查看答卷</button>`
+        : ''}
+    </div>`;
+  }).join('');
+  ov.innerHTML = `<div class="qv-card exam-review-card" role="dialog" aria-label="模考记录">
+    <div class="exam-review-head">
+      <h3 style="margin:0;">📜 ${escapeHtml(kpDisplayTitle(kp, '练习组'))} · 模考记录</h3>
+      <button class="btn btn-sm" onclick="closeDrillExamHistory()">✕ 关闭</button>
+    </div>
+    <div class="exam-review-body">${rows || '<p style="color:var(--text-muted);">还没有模考记录。</p>'}</div>
+  </div>`;
+}
+
+function closeDrillExamHistory() {
+  const ov = document.getElementById('drillHistOverlay');
+  if (ov) ov.remove();
 }
 
 function fmtScore(n) {
@@ -12838,7 +13612,7 @@ function paperPoolOf(p, scopeKeys) {
       if (!q) return;
       let kpId = s.kind === 'fav' ? (x.kpId || '') : s.kp.id;
       const kp = kpById.get(kpId);
-      const kpTitle = kp ? (kp.content || '') : '';
+      const kpTitle = kp ? kpDisplayTitle(kp, '') : '';
       // 同一道题可能既在原练习组又在收藏夹里：按 kpId|题id 去重，不能双倍计权重
       if (q.id) {
         const dk = kpId + '|' + q.id;
@@ -13069,7 +13843,7 @@ function renderPaperPanel() {
     }
     return `<label class="paper-scope-row">
       <input type="checkbox" data-kp="${escapeHtml(s.key)}" ${sel.has(s.key) ? 'checked' : ''} onclick="paperSelClick(${jsStr(s.key)}, this.checked)">
-      <span class="paper-scope-name">${s.drill ? '🎯' : '📘'} ${escapeHtml(s.kp.content || '未命名')}</span>
+      <span class="paper-scope-name">${s.drill ? '🎯' : '📘'} ${escapeHtml(kpDisplayTitle(s.kp, '未命名'))}</span>
       <span class="paper-scope-meta">${badges}</span>
     </label>`;
   };
@@ -13218,7 +13992,7 @@ function paperGenerate() {
 
 // ── 开考 ──
 
-function startPaper(items, cfg) {
+function startPaper(items, cfg, opts) {
   if (!items || !items.length) { toast('没有抽到题', 'error'); return; }
   if (typeof examIsActive === 'function' && examIsActive() && !confirm('当前有一场考试还没交卷，开始新卷会放弃它。是否继续？')) return;
   if (drillState && drillHasProgress(drillState)) drillSaveProgress();
@@ -13226,6 +14000,8 @@ function startPaper(items, cfg) {
   if (examState && examState.timer) clearInterval(examState.timer);
 
   const c = cfg || {};
+  const o = opts || {};
+  const title = o.title || c.title || paperDefaultTitle();
   const list = items.map(x => {
     const kind = paperKindOf(x.q);
     let view = c.shuffleOptions ? paperShuffleView(x.q) : null;
@@ -13241,11 +14017,22 @@ function startPaper(items, cfg) {
       scoreOverride
     };
   });
+  const snaps = Object.assign({}, o.snaps || {});
+  items.forEach(x => {
+    if (x.q && x.q.id && !snaps[x.q.id]) {
+      const snap = reviewQuestionSnapshot(x.q);
+      if (snap) snaps[x.q.id] = snap;
+    }
+  });
+  const cfgCopy = JSON.parse(JSON.stringify(c));
+  cfgCopy.title = title;
   const paper = {
-    id: uid(),
+    id: o.paperId || uid(),
     at: Date.now(),
-    title: c.title || paperDefaultTitle(),
-    cfg: JSON.parse(JSON.stringify(c)),
+    title,
+    cfg: cfgCopy,
+    attemptId: uid(),
+    snaps,
     items: items.map(x => ({ qid: x.q.id, kpId: x.kpId, type: x.type }))
   };
 
@@ -13254,6 +14041,7 @@ function startPaper(items, cfg) {
     list,
     idx: 0,
     answers: {},
+    attemptId: paper.attemptId,
     startedAt: Date.now(),
     elapsedMs: 0,
     submitted: false,
@@ -13326,6 +14114,8 @@ function paperDraftFromState(st, now) {
     limitMs: st.limitMs || 0,
     elapsedMs: Math.round(examElapsedMs(st, t)),
     cfg: JSON.parse(JSON.stringify(st.paper.cfg || {})),
+    attemptId: st.paper.attemptId || st.attemptId || uid(),
+    snaps: JSON.parse(JSON.stringify(st.paper.snaps || {})),
     items: (st.list || []).map(x => ({
       qid: x.q.id,
       kpId: x.kpId,
@@ -13417,11 +14207,20 @@ function paperResumeDraft(draftId) {
   drillState = null;
   if (examState && examState.timer) clearInterval(examState.timer);
   const idx = Math.min(Math.max(0, Number(d.idx) || 0), list.length - 1);
+  const attemptId = d.attemptId || uid();
+  const snaps = Object.assign({}, d.snaps || {});
+  list.forEach(x => {
+    if (x.q && x.q.id && !snaps[x.q.id]) {
+      const snap = reviewQuestionSnapshot(x.q);
+      if (snap) snaps[x.q.id] = snap;
+    }
+  });
   examState = {
     kpId: null,
     list,
     idx,
     answers: d.answers && typeof d.answers === 'object' ? d.answers : {},
+    attemptId,
     startedAt: Date.now(),
     elapsedMs: Number(d.elapsedMs) || 0,
     submitted: false,
@@ -13433,6 +14232,8 @@ function paperResumeDraft(draftId) {
       at: d.at || Date.now(),
       title: d.title || cfg.title || paperDefaultTitle(),
       cfg,
+      attemptId,
+      snaps,
       items: list.map(x => ({ qid: x.q.id, kpId: x.kpId, type: x.type }))
     }
   };
@@ -13457,27 +14258,80 @@ function paperDiscardDraft(draftId) {
   toast('已放弃随机卷草稿', 'info');
 }
 
-// 交卷后把这份卷子的成绩写进存档（主观题自评后也再调一次）
+// 一份卷子可以留下多次作答记录；旧版只有摘要的记录自动补成一条“旧记录”
+const PAPER_ATTEMPT_MAX = 10;
+
+function paperAttemptsOf(rec) {
+  if (!rec) return [];
+  if (Array.isArray(rec.attempts) && rec.attempts.length) return rec.attempts;
+  if (rec.at) {
+    return [{
+      id: 'legacy:' + (rec.id || ''),
+      at: rec.at,
+      seconds: rec.seconds || 0,
+      full: rec.full || 0,
+      score: rec.score || 0,
+      selfPending: rec.selfPending || 0,
+      legacy: true,
+      rows: null
+    }];
+  }
+  return [];
+}
+
+// 交卷后把本次作答写进这份卷子的作答记录（主观题自评后也再调一次，同一 attempt 覆盖更新）
 function paperSaveResult(paper, res) {
   const list = paperList();
-  const items = (paper.items || []).map((it, i) => {
-    const r = res.rows[i];
-    const tier = r ? (r.selfTier || (r.sc && r.sc.tier) || '') : '';
-    return Object.assign({}, it, { tier });
+  let rec = list.find(x => x.id === paper.id);
+  const hadLegacy = !!(rec && (!Array.isArray(rec.attempts) || !rec.attempts.length) && rec.at);
+  if (!rec) {
+    rec = {
+      id: paper.id,
+      title: paper.title || (paper.cfg && paper.cfg.title) || '随机组卷',
+      cfg: JSON.parse(JSON.stringify(paper.cfg || {})),
+      snaps: {},
+      attempts: [],
+      at: res.at,
+      seconds: res.seconds,
+      items: []
+    };
+    list.unshift(rec);
+  }
+  // 改名后的卷名不能被旧 cfg.title 覆盖；旧记录没有 attempts 时先把摘要保留下来
+  if (hadLegacy) rec.attempts = paperAttemptsOf(rec);
+  else if (!Array.isArray(rec.attempts)) rec.attempts = [];
+  rec.title = paper.title || rec.title || (rec.cfg && rec.cfg.title) || '随机组卷';
+  rec.cfg = Object.assign({}, rec.cfg || {}, paper.cfg || {}, { title: rec.title });
+  rec.snaps = rec.snaps && typeof rec.snaps === 'object' ? rec.snaps : {};
+  Object.keys(paper.snaps || {}).forEach(qid => {
+    if (!rec.snaps[qid]) rec.snaps[qid] = paper.snaps[qid];
   });
-  const rec = {
-    id: paper.id,
-    title: paper.title || (paper.cfg && paper.cfg.title) || '随机组卷',
+  const rows = attemptRowsFromResult(res);
+  const items = rows.map(r => ({ qid: r.qid, kpId: r.kpId, type: r.type, tier: attemptRowTier(r) }));
+  const attempt = {
+    id: res.attemptId || paper.attemptId || uid(),
     at: res.at,
     seconds: res.seconds,
-    cfg: paper.cfg || {},
-    items,
     full: res.totalFull,
     score: examResultScore(res),
-    selfPending: res.rows.filter(r => !r.sc.auto && !r.selfTier).length
+    selfPending: res.rows.filter(r => !r.sc.auto && !r.selfTier).length,
+    rows
   };
-  const i = list.findIndex(x => x.id === paper.id);
-  if (i >= 0) list[i] = rec; else list.unshift(rec);
+  const atts = rec.attempts || [];
+  const idx = atts.findIndex(a => a && a.id === attempt.id);
+  if (idx >= 0) atts[idx] = attempt; else atts.unshift(attempt);
+  rec.attempts = atts.slice(0, PAPER_ATTEMPT_MAX);
+  const latest = rec.attempts[0];
+  rec.at = latest.at;
+  rec.seconds = latest.seconds;
+  rec.full = latest.full;
+  rec.score = latest.score;
+  rec.selfPending = latest.selfPending;
+  rec.items = items;
+  // 清理已经不在任何作答记录里的题目快照
+  const alive = new Set();
+  rec.attempts.forEach(a => (a.rows || []).forEach(r => { if (r.qid) alive.add(r.qid); }));
+  Object.keys(rec.snaps).forEach(qid => { if (!alive.has(qid)) delete rec.snaps[qid]; });
   while (list.length > 20) list.pop();
 }
 
@@ -13504,15 +14358,21 @@ function paperHistShow(on) {
 
 // ── 卷子记录 ──
 
+let paperHistExpanded = {};
+
+function paperToggleAttempts(id) {
+  paperHistExpanded[id] = !paperHistExpanded[id];
+  renderPaperHist();
+}
+
 function renderPaperHist() {
   const card = document.getElementById('paperHistCard');
   const box = document.getElementById('paperHistList');
   if (!card || !box) return;
-  const list = paperList().slice().sort((a, b) => b.at - a.at);
+  const list = paperList().slice().sort((a, b) => (b.at || 0) - (a.at || 0));
   const drafts = paperDraftsOf(proj()).slice().sort((a, b) => (b.updatedAt || b.at || 0) - (a.updatedAt || a.at || 0));
   const draftsHtml = drafts.map(draft => {
-    const dd = new Date(draft.updatedAt || draft.at || Date.now());
-    const dwhen = (dd.getMonth() + 1) + '月' + dd.getDate() + '日 ' + String(dd.getHours()).padStart(2, '0') + ':' + String(dd.getMinutes()).padStart(2, '0');
+    const dwhen = examDateTime(draft.updatedAt || draft.at || Date.now());
     let done = 0;
     draft.items.forEach(it => {
       const hit = paperFindQuestion(it.qid);
@@ -13522,7 +14382,8 @@ function renderPaperHist() {
     const did = jsStr(draft.id);
     return `<div class="paper-hist-row paper-draft-row">
       <div class="paper-hist-main">
-        <strong>${escapeHtml(draft.title || (draft.cfg && draft.cfg.title) || '随机组卷')}</strong>
+        <div class="paper-hist-title-line"><strong>${escapeHtml(draft.title || (draft.cfg && draft.cfg.title) || '随机组卷')}</strong>
+          <button class="btn btn-sm btn-ghost" onclick="paperRenamePrompt(${did})" title="重命名这份卷子">✎ 改名</button></div>
         <span class="paper-hist-meta">未交卷草稿 · 最后作答 ${dwhen} · 已答 ${done} / ${draft.items.length} 题 · ${paperDraftTimeText(draft)}</span>
       </div>
       <div class="btn-row">
@@ -13534,42 +14395,137 @@ function renderPaperHist() {
   if (!list.length && !draftsHtml) { card.style.display = 'none'; return; }
   card.style.display = '';
   box.innerHTML = draftsHtml + list.map(r => {
-    const d = new Date(r.at);
-    const when = (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-    const n = (r.items || []).length;
-    const bad = (r.items || []).filter(it => it.tier === 'wrong' || it.tier === 'partial').length;
+    const when = examDateTime(r.at);
+    const atts = paperAttemptsOf(r);
+    const latest = atts[0] || null;
+    const latestRows = latest && Array.isArray(latest.rows) ? latest.rows : null;
+    const n = latestRows ? latestRows.length : (r.items || []).length;
+    const bad = latestRows
+      ? attemptBadCount(latest)
+      : (r.items || []).filter(it => it.tier === 'wrong' || it.tier === 'partial').length;
+    const rid = jsStr(r.id);
+    const title = escapeHtml(r.title || (r.cfg && r.cfg.title) || '随机组卷');
+    const attemptsHtml = (atts.length > 1 && paperHistExpanded[r.id]) ? `<div class="paper-attempts">
+      ${atts.map((a, ai) => {
+        const hasRows = Array.isArray(a.rows) && a.rows.length;
+        const abad = hasRows ? attemptBadCount(a) : 0;
+        return `<div class="paper-attempt-row">
+          <span class="paper-attempt-label">第 ${atts.length - ai} 次</span>
+          <span>${examDateTime(a.at)}</span>
+          <span><strong>${fmtScore(a.score)}</strong> / ${fmtScore(a.full)} 分</span>
+          <span>用时 ${examFmtTime(a.seconds || 0)}</span>
+          ${hasRows ? `<span>错/没全对 ${abad} 题</span>` : '<span style="color:var(--text-muted);">旧版记录（无逐题作答）</span>'}
+          <span class="btn-row" style="margin:0;display:inline-flex;gap:6px;">
+            ${hasRows ? `<button class="btn btn-sm btn-ghost" onclick="paperViewAttempt(${rid},${jsStr(a.id)})">查看答卷</button>` : ''}
+            ${hasRows && abad ? `<button class="btn btn-sm btn-ghost" onclick="paperRetry(${rid},true,${jsStr(a.id)})">只重做错的（${abad}）</button>` : ''}
+          </span>
+        </div>`;
+      }).join('')}
+    </div>` : '';
     return `<div class="paper-hist-row">
       <div class="paper-hist-main">
-        <strong>${escapeHtml(r.title || (r.cfg && r.cfg.title) || '随机组卷')}</strong>
-        <span class="paper-hist-meta">${when} · ${n} 题 · ${fmtScore(r.score)} / ${fmtScore(r.full)} 分 · 用时 ${examFmtTime(r.seconds || 0)}${bad ? ' · 错 ' + bad : ''}</span>
+        <div class="paper-hist-title-line">
+          <strong>${title}</strong>
+          <button class="btn btn-sm btn-ghost" onclick="paperRenamePrompt(${rid})" title="重命名这份卷子">✎ 改名</button>
+        </div>
+        <span class="paper-hist-meta">${when} · ${n} 题 · ${fmtScore(r.score)} / ${fmtScore(r.full)} 分 · 用时 ${examFmtTime(r.seconds || 0)}${bad ? ' · 错/没全对 ' + bad : ''}${atts.length > 1 ? ' · 共 ' + atts.length + ' 次作答' : ''}</span>
+        ${attemptsHtml}
       </div>
       <div class="btn-row">
-        <button class="btn btn-sm" onclick="paperRetry(${jsStr(r.id)},false)" title="按这份卷子的题再考一遍">🔁 重做整卷</button>
-        ${bad ? `<button class="btn btn-sm btn-ghost" onclick="paperRetry(${jsStr(r.id)},true)" title="只考这份卷子里做错或没全对的题">🎯 只重做错的</button>` : ''}
-        <button class="btn btn-sm btn-ghost" onclick="paperDelete(${jsStr(r.id)})" title="删掉这条记录">🗑</button>
+        ${latestRows ? `<button class="btn btn-sm btn-primary" onclick="paperViewAttempt(${rid},${jsStr(latest.id)})" title="回看最近一次作答的题目、你的作答和解析">📄 查看答卷</button>` : ''}
+        ${atts.length > 1 ? `<button class="btn btn-sm btn-ghost" onclick="paperToggleAttempts(${rid})" title="展开这份卷子的历次作答">📜 作答记录（${atts.length}）</button>` : ''}
+        <button class="btn btn-sm" onclick="paperRetry(${rid},false)" title="按这份卷子的题再考一遍（保留之前的作答记录）">🔁 重做整卷</button>
+        ${bad ? `<button class="btn btn-sm btn-ghost" onclick="paperRetry(${rid},true)" title="只考最近一次做错或没全对的题">🎯 只重做错的</button>` : ''}
+        <button class="btn btn-sm btn-ghost" onclick="paperDelete(${rid})" title="删掉这份卷子及其全部作答记录">🗑</button>
       </div>
     </div>`;
   }).join('');
 }
 
-function paperRetry(id, onlyWrong) {
+function paperViewAttempt(paperId, attemptId) {
+  const rec = paperList().find(x => x.id === paperId);
+  if (!rec) return;
+  const atts = paperAttemptsOf(rec);
+  const idx = atts.findIndex(a => a && a.id === attemptId);
+  if (idx < 0) return;
+  const a = atts[idx];
+  if (!Array.isArray(a.rows) || !a.rows.length) {
+    toast('这条旧记录只保存了成绩，没有保存逐题作答', 'info');
+    return;
+  }
+  const bad = attemptBadCount(a);
+  openAttemptReview(a, rec.snaps || {}, {
+    title: (rec.title || (rec.cfg && rec.cfg.title) || '随机组卷') + ' · 第 ' + (atts.length - idx) + ' 次',
+    retryHtml: bad ? `<button class="btn btn-sm btn-primary" onclick="closeAttemptReview();paperRetry(${jsStr(rec.id)},true,${jsStr(a.id)})">🎯 只重做错的（${bad} 题）</button>` : ''
+  });
+}
+
+function paperRenamePrompt(id) {
+  const p = proj();
+  const rec = paperList().find(x => x.id === id);
+  const draft = paperDraftsOf(p).find(d => d.id === id);
+  if (!rec && !draft) return;
+  const cur = (rec && (rec.title || (rec.cfg && rec.cfg.title))) || (draft && (draft.title || (draft.cfg && draft.cfg.title))) || '随机组卷';
+  const v = prompt('重命名这份卷子（留空不会保存）：', cur);
+  if (v === null) return;
+  const clean = String(v).trim().slice(0, 60);
+  if (!clean) { toast('名称不能为空', 'warn'); return; }
+  if (clean === cur) return;
+  if (rec) {
+    rec.title = clean;
+    rec.cfg = Object.assign({}, rec.cfg || {}, { title: clean });
+  }
+  if (draft) {
+    draft.title = clean;
+    draft.cfg = Object.assign({}, draft.cfg || {}, { title: clean });
+  }
+  if (examState && examState.paper && examState.paper.id === id) {
+    examState.paper.title = clean;
+    examState.paper.cfg = Object.assign({}, examState.paper.cfg || {}, { title: clean });
+    const head = document.querySelector('#examHead .exam-kp-name');
+    if (head) head.textContent = '🎲 ' + clean;
+    if (examState.submitted && typeof renderExamResult === 'function') renderExamResult();
+  }
+  saveData(data);
+  renderPaperHist();
+  toast('已重命名为「' + clean + '」', 'success');
+}
+
+function paperRetry(id, onlyWrong, attemptId) {
   const rec = paperList().find(x => x.id === id);
   if (!rec) return;
+  const atts = paperAttemptsOf(rec);
+  const attempt = attemptId ? atts.find(a => a && a.id === attemptId) : atts[0];
+  const sourceRows = attempt && Array.isArray(attempt.rows) ? attempt.rows : null;
   const items = [];
   let missing = 0;
-  (rec.items || []).forEach(it => {
-    if (onlyWrong && !(it.tier === 'wrong' || it.tier === 'partial')) return;
-    const hit = paperFindQuestion(it.qid);
-    if (!hit) { missing++; return; }
-    items.push(hit);
-  });
+  if (sourceRows) {
+    sourceRows.forEach(row => {
+      if (onlyWrong && !(attemptRowTier(row) === 'wrong' || attemptRowTier(row) === 'partial')) return;
+      const hit = paperFindQuestion(row.qid);
+      if (!hit) { missing++; return; }
+      items.push(hit);
+    });
+  } else {
+    (rec.items || []).forEach(it => {
+      if (onlyWrong && !(it.tier === 'wrong' || it.tier === 'partial')) return;
+      const hit = paperFindQuestion(it.qid);
+      if (!hit) { missing++; return; }
+      items.push(hit);
+    });
+  }
   if (!items.length) {
     toast(onlyWrong ? '这份卷子没有做错或没全对的题' : '原题已经不在题库里了，可能重新导入过', 'error');
     return;
   }
   if (missing) toast(`有 ${missing} 道题已不在题库里，已跳过`, 'warn');
   if (!paperCanStartNewDraft()) return;
-  startPaper(items, Object.assign({}, rec.cfg, { scope: null }));
+  const title = rec.title || (rec.cfg && rec.cfg.title) || '随机组卷';
+  startPaper(items, Object.assign({}, rec.cfg || {}, { scope: null, title }), {
+    paperId: rec.id,
+    title,
+    snaps: rec.snaps || {}
+  });
 }
 
 function paperDelete(id) {
@@ -13629,17 +14585,7 @@ function paperPrintHtml(items, o) {
   // 答案版里标记正确选项（题组类共用选项没法统一标，交给题下参考答案说明）
   const optMarksOf = q => {
     if (!withAns || !q || q.type !== 'choice' || isSharedGroup(q) || isClozeGroup(q)) return null;
-    const opts = (q.options || []).map(normOptionText);
-    let texts = [];
-    if (isMultiQuestion(q)) {
-      texts = multiAnswerTexts(q).map(normOptionText);
-    } else {
-      const raw = String(q.answer || '').trim();
-      let t = normOptionText(raw);
-      if (opts.indexOf(t) < 0 && /^[A-Z]$/.test(raw.toUpperCase())) t = opts[raw.toUpperCase().charCodeAt(0) - 65] || '';
-      if (t) texts = [t];
-    }
-    return texts.filter(Boolean);
+    return choiceCorrectIndices(q).map(i => normOptionText((q.options || [])[i])).filter(Boolean);
   };
 
   const qHtml = (it, no) => {
@@ -13684,18 +14630,7 @@ function paperPrintHtml(items, o) {
   };
 
   const choiceAnswer = q => {
-    const opts = (q.options || []).map(normOptionText);
-    if (isMultiQuestion(q)) {
-      const texts = multiAnswerTexts(q);
-      const ls = answerLettersOf(q, texts);
-      if (ls.length) return ls.map((L, i) => L + '．' + esc(texts[i])).join('　');
-      return esc(q.answer || '');
-    }
-    const raw = String(q.answer || '').trim();
-    let idx = opts.indexOf(normOptionText(raw));
-    if (idx < 0 && /^[A-Z]$/.test(raw.toUpperCase())) idx = raw.toUpperCase().charCodeAt(0) - 65;
-    if (idx >= 0 && opts[idx] !== undefined) return letters[idx] + '．' + esc(opts[idx]);
-    return esc(raw || '（原文没给答案）');
+    return esc(choiceCorrectDisplay(q, '　') || q.answer || '（原文没给答案）');
   };
 
   const shortAnswer = q => {
@@ -13708,8 +14643,8 @@ function paperPrintHtml(items, o) {
   const ansInlineHtml = it => {
     const q = it.view || it.q;
     let a = '';
-    if (q.type === 'choice' && isClozeGroup(q)) a = esc(clozeAnswerString(q));
-    else if (q.type === 'choice' && isSharedGroup(q)) a = esc(sharedAnswerString(q));
+    if (q.type === 'choice' && isClozeGroup(q)) a = esc(clozeChoiceDisplay(q, '；'));
+    else if (q.type === 'choice' && isSharedGroup(q)) a = esc(sharedChoiceDisplay(q, '；'));
     else if (q.type === 'choice') a = choiceAnswer(q);
     else if (q.type === 'fill_blank') a = '<span class="pq-pre">' + esc(Array.isArray(q.answer) ? q.answer.join('；') : (q.answer || '（原文没给答案）')) + '</span>';
     else a = shortAnswer(q);

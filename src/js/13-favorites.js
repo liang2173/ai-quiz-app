@@ -340,33 +340,25 @@ function favDeleteFolder(id) {
 function favQuestionAnswerHtml(type, q) {
   if (q.needsAnswer) return '<span class="ex-badge pending">待补答案</span>';
   if (type === 'choice' && isClozeGroup(q)) {
-    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     return (q.subs || []).map((s, i) => {
       const idx = clozeSubAnswerIdx(s);
       const no = s.subNo || ('(' + (i + 1) + ')');
       return `<div style="font-size:.82rem;margin-top:2px;">${escapeHtml(no)}
-        <span style="color:var(--success);">→ ${idx >= 0 ? letters[idx] + '（' + escapeHtml((s.options || [])[idx] || '') + '）' : '（未定）'}</span></div>`;
+        <span style="color:var(--success);">→ ${idx >= 0 ? optionLetterAt(idx) + '．' + escapeHtml((s.options || [])[idx] || '') : '（未定）'}</span></div>`;
     }).join('');
   }
   if (type === 'choice' && isSharedGroup(q)) {
-    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     const opts = (q.options || []).map(normOptionText);
-    const groupLine = `<div style="font-size:.82rem;margin-top:2px;color:var(--success);">整组答案：<strong>${escapeHtml(sharedAnswerString(q))}</strong></div>`;
+    const groupLine = `<div style="font-size:.82rem;margin-top:2px;color:var(--success);">整组答案：<strong>${escapeHtml(sharedChoiceDisplay(q))}</strong></div>`;
     return groupLine + (q.subs || []).map((s, i) => {
       const idx = sharedSubAnswerIdx(q, s);
       const no = s.subNo || ('(' + (i + 1) + ')');
       return `<div style="font-size:.82rem;margin-top:2px;">${escapeHtml(no)} ${escapeHtml(s.text || '')}
-        <span style="color:var(--success);">→ ${idx >= 0 ? letters[idx] + '（' + escapeHtml(opts[idx] || '') + '）' : '（未定）'}</span></div>`;
+        <span style="color:var(--success);">→ ${idx >= 0 ? optionLetterAt(idx) + '．' + escapeHtml(opts[idx] || '') : '（未定）'}</span></div>`;
     }).join('');
   }
   if (type === 'choice') {
-    if (isMultiQuestion(q)) {
-      const texts = multiAnswerTexts(q);
-      const letters = answerLettersOf(q, texts);
-      return `<span style="color:var(--success);">✓ ${escapeHtml(letters.join('、'))}（${escapeHtml(texts.join('；'))}）</span>`;
-    }
-    const ans = String(q.answer || '').replace(/^[A-Za-z][\.．、\)）]\s*/, '').trim();
-    return `<span style="color:var(--success);">✓ ${escapeHtml(ans)}</span>`;
+    return `<span style="color:var(--success);">✓ ${escapeHtml(choiceCorrectDisplay(q))}</span>`;
   }
   if (q.parts && q.parts.length && q.partsAnswers) return subPartsAnswerHtml(q);
   return `<span style="color:var(--success);">✓ ${escapeHtml(q.answer || '')}</span>`;
@@ -391,7 +383,7 @@ function viewFavFolder(folderId) {
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;">
         <div>
           <span class="qv-q-type ${cls}">${escapeHtml(questionTypeLabel(it.type, q))}${q.understandOnly ? ' (了解)' : ''}</span>
-          <span style="font-size:.72rem;color:var(--text-muted);">来自 ${escapeHtml((it.kp && it.kp.content) || '练习组')}</span>
+          <span style="font-size:.72rem;color:var(--text-muted);">来自 ${escapeHtml(kpDisplayTitle(it.kp, '练习组'))}</span>
         </div>
         <button class="btn btn-sm btn-ghost" onclick="favRemoveFromFolder(${jsStr(folder.id)},${jsStr(it.kpId)},${jsStr(q.id)})" title="从收藏夹移出，不影响题库">移出</button>
       </div>
