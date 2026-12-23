@@ -128,8 +128,13 @@ function init() {
         return;
       }
       const order = getLevelOrder(kp);
-      if (order.length === 0) { kp.currentLevel = 'mastered'; return; }
-      if (!order.includes(kp.currentLevel)) kp.currentLevel = order[0];
+      if (order.length === 0) {
+        // 整组题都待补答案：挂起，不算已掌握（补上答案后由题库页的补答案流程恢复）
+        if (kp.currentLevel === 'mastered') kp.currentLevel = 'choice';
+        return;
+      }
+      // 已掌握不在 order 里，不能当成"没有这个等级"打回第一级；到期复习由 selectNextQuestion 按间隔降级
+      if (kp.currentLevel !== 'mastered' && !order.includes(kp.currentLevel)) kp.currentLevel = order[0];
       if (!kp.questions) kp.questions = { choice: [], fill_blank: [], short_answer: [] };
       if (!kp.weight) kp.weight = 100;
       if (kp.reviewInterval === undefined) kp.reviewInterval = (project.reviewIntervalDays || DEFAULT_REVIEW_DAYS);
@@ -160,6 +165,10 @@ function init() {
     if (!project.activeBatch) project.activeBatch = 1;
     if (project.reviewMode === undefined) project.reviewMode = false;
     if (project.reviewIntervalDays === undefined) project.reviewIntervalDays = DEFAULT_REVIEW_DAYS;
+    // 旧版单份随机卷草稿（paperDraft）迁移成草稿列表（paperDrafts）
+    if (project.paperDraft && typeof paperDraftsOf === 'function') paperDraftsOf(project);
+    // 收藏夹列表（练习组收藏）
+    if (typeof favFolders === 'function') favFolders(project);
     // Ensure all KPs have batch/respawn fields, migrate old killed->hidden
     (project.kps || []).forEach((kp, i) => {
       if (!kp.batch) kp.batch = Math.floor(i / batchSize()) + 1;
@@ -208,6 +217,12 @@ async function boot() {
 boot().catch(e => {
   console.error(e);
   try { toast('启动失败：' + e.message, 'error'); } catch (_) {}
+});
+
+// 关页面 / 切到后台前，把还在防抖等待中的 IndexedDB 写入立刻补上
+window.addEventListener('pagehide', () => { if (typeof flushIdbSave === 'function') flushIdbSave(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && typeof flushIdbSave === 'function') flushIdbSave();
 });
 
 // PWA：只有部署在 http(s) 上才挂 manifest / 注册 SW；本地 file:// 打开不触发跨域报错

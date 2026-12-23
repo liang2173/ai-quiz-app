@@ -83,7 +83,7 @@ function switchTab(name) {
       if (examState.submitted) showExamResultCard();
       else { showExamCard(); renderExamQuestion(); }
     }
-    else if (drillState && drillKp()) { if (drillState.finished) showDrillDone(); else { showDrillCard(); renderDrillQuestion(); } }
+    else if (drillState && (typeof drillSourceOk === 'function' ? drillSourceOk() : drillKp())) { if (drillState.finished) showDrillDone(); else { showDrillCard(); renderDrillQuestion(); } }
     else { drillState = null; document.getElementById('drillCard').style.display = 'none'; document.getElementById('drillDone').style.display = 'none'; document.getElementById('examCard').style.display = 'none'; document.getElementById('examResult').style.display = 'none'; document.getElementById('drillListCard').style.display = ''; renderDrillList(); }
   }
   if (name === 'settings') {
@@ -94,6 +94,8 @@ function switchTab(name) {
     document.getElementById('autoProgressCardToggle').checked = settings.autoProgressCard !== false;
     renderStats();
   }
+  // 顶栏进度区只在刷题页显示，切页后立刻刷新显隐
+  if (typeof updateTopBar === 'function') updateTopBar();
 }
 
 function renderStats() {

@@ -10,8 +10,9 @@ const FORGOT_WEIGHT = 80;  // "我忘了"的权重惩罚（vs 答错 +50）
 const DEFAULT_REVIEW_DAYS = 2;  // 默认复习间隔（天），已掌握的知识点超期后自动回到简答
 
 // 只算"有答案、能判分"的题目：导入题库时没给出答案的题先挂着，不参与刷题
+// 题组式完型填空在刷题页没有作答界面（只在练习组、模拟考里支持），不进刷题池
 function answerableQs(qs) {
-  return (qs || []).filter(q => !q.needsAnswer);
+  return (qs || []).filter(q => !q.needsAnswer && !isClozeGroup(q));
 }
 
 // 整个知识点一道能判分的题都没有 → 挂起，不进刷题、不挡批次
@@ -57,6 +58,16 @@ function previousLevelOf(kp, level) {
   const order = getLevelOrder(kp);
   const idx = order.indexOf(level);
   return idx > 0 ? order[idx - 1] : null;
+}
+
+// 把某知识点当前等级的题分三堆：能直接选的（还差连对且不在冷却池）/ 还差连对但在冷却池 / 全部达标
+function classifyLevelQuestions(qs, req, pool) {
+  const fresh = [], cooling = [];
+  (qs || []).forEach(q => {
+    if ((q.streak || 0) >= req) return;
+    if (pool && pool.includes(q.id)) cooling.push(q); else fresh.push(q);
+  });
+  return { fresh, cooling, done: fresh.length === 0 && cooling.length === 0 };
 }
 
 function selectNextQuestion() {
@@ -122,8 +133,12 @@ function selectNextQuestion() {
   available.forEach(kp => { if (normalizeCurrentLevel(kp)) levelFixed = true; });
   if (levelFixed) saveData(data);
 
-  // Step 1: collect all unanswered candidates (prefer not in cooling pool)
-  let candidates = [];
+  // Step 1: collect all candidates that can be picked right now
+  //   当前等级的题分三种：可直接选（还差连对、不在冷却池）/ 还差连对但都在冷却池 / 已达标（连对够了）。
+  //   只有"已达标"才能给空候选（交给 renderStudy 晋级）；
+  //   "都在冷却池"先让给别的知识点，全批都只剩冷却题时才走 Step 2 放松冷却池，不能当成已经做完
+  const candidates = [];
+  const coolWait = [];
   for (const kp of available) {
     let qs = answerableQs(kp.questions[kp.currentLevel]);
     if (!qs || qs.length === 0) { candidates.push({ kp, question: null }); continue; }
@@ -132,35 +147,15 @@ function selectNextQuestion() {
       qs = qs.filter(q => !q.understandOnly);
       if (qs.length === 0) { candidates.push({ kp, question: null }); continue; }
     }
-    let kpHasCandidate = false;
-    for (const q of qs) {
-      if ((q.streak || 0) >= getReq(kp)) continue;
-      if (!proj().coolingPool.includes(q.id)) {
-        candidates.push({ kp, question: q });
-        kpHasCandidate = true;
-      }
-    }
-    // All questions at this level have reached required streak — auto-promote
-    if (!kpHasCandidate) { candidates.push({ kp, question: null }); }
+    const c = classifyLevelQuestions(qs, getReq(kp), proj().coolingPool);
+    if (c.done) { candidates.push({ kp, question: null }); continue; }
+    c.fresh.forEach(q => candidates.push({ kp, question: q }));
+    if (!c.fresh.length) coolWait.push({ kp, cooling: c.cooling });
   }
 
-  // Step 2: relax cooling pool if all candidates were hidden
-  if (candidates.length === 0) {
-    for (const kp of available) {
-      let qs = answerableQs(kp.questions[kp.currentLevel]);
-      if (qs.length === 0) continue;
-      if (kp.currentLevel === 'short_answer') {
-        qs = qs.filter(q => !q.understandOnly);
-        if (qs.length === 0) continue;
-      }
-      let kpHasCandidate = false;
-      for (const q of qs) {
-        if ((q.streak || 0) >= getReq(kp)) continue;
-        candidates.push({ kp, question: q });
-        kpHasCandidate = true;
-      }
-      if (!kpHasCandidate) { candidates.push({ kp, question: null }); }
-    }
+  // Step 2: 全批都只剩冷却中的题（没有可直接选的题、也没有达标空位）→ 放松冷却池，把冷却中的题放出来
+  if (candidates.length === 0 && coolWait.length > 0) {
+    coolWait.forEach(item => item.cooling.forEach(q => candidates.push({ kp: item.kp, question: q })));
   }
 
   if (candidates.length === 0) return null;
@@ -218,6 +213,7 @@ function processAnswer(isCorrect, isForgot, tier) {
   const kp = data.currentKP;
   const q = data.currentQuestion;
   if (!kp || !q) return;
+  q._answered = true;   // 本次打开期间这道题已判过：切页回来不把它当成没答过再显示
   ensureToday(proj());
 
   const t = tier || (isCorrect ? 'full' : 'wrong');

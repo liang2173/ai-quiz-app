@@ -343,15 +343,18 @@ function paperShuffleView(q, rnd, fixedOrder) {
 
 // ── 数据：候选池、卷子存档 ──
 
-// 有题的知识点／练习组。隐藏或斩杀过的组也列出来，由用户自己决定勾不勾
-function paperScopes() {
+// 有题的知识点／练习组；再加上收藏夹（收藏夹的题本来就在练习组里，池子里会按题去重）
+// 隐藏或斩杀过的组也列出来，由用户自己决定勾不勾
+function paperScopesOf(p) {
   const out = [];
-  (proj().kps || []).forEach(kp => {
+  if (!p) return out;
+  (p.kps || []).forEach(kp => {
     if (!kp || !kp.questions) return;
     const all = drillAllQuestions(kp);
     const ok = all.filter(x => x.q && !x.q.needsAnswer);
     if (!ok.length) return;
     out.push({
+      key: kp.id, kind: 'kp',
       kp,
       drill: !!kp.drill,
       list: ok,
@@ -360,18 +363,60 @@ function paperScopes() {
       untried: ok.filter(x => !((x.q.tries || 0) > 0)).length
     });
   });
+  if (typeof favFolders === 'function') {
+    favFolders(p).forEach(folder => {
+      if (!folder || !folder.id) return;
+      const resolved = favResolveItems(p, folder);
+      const ok = resolved.filter(x => x.q && !x.q.needsAnswer);
+      if (!ok.length) return;
+      const list = ok.map(x => ({ type: x.type, q: x.q, kpId: x.kpId }));
+      out.push({
+        key: favSourceKey(folder.id), kind: 'fav',
+        folder,
+        drill: false,
+        list,
+        total: resolved.length,
+        wrong: ok.filter(x => x.q.lastWrong).length,
+        untried: ok.filter(x => !((x.q.tries || 0) > 0)).length
+      });
+    });
+  }
   return out;
 }
 
-function paperPool(kpIds) {
-  const want = Array.isArray(kpIds) ? new Set(kpIds) : null;
+function paperScopes() { return paperScopesOf(proj()); }
+
+// 默认勾选范围：所有知识点/练习组；收藏夹不自动勾（其题已被原组覆盖，勾了去重后也不增加题）
+function paperDefaultSel(scopes) {
+  return new Set((scopes || []).filter(s => s.kind !== 'fav').map(s => s.key));
+}
+
+function paperPoolOf(p, scopeKeys) {
+  const want = Array.isArray(scopeKeys) ? new Set(scopeKeys) : null;
   const out = [];
-  paperScopes().forEach(s => {
-    if (want && !want.has(s.kp.id)) return;
-    s.list.forEach(x => out.push({ kpId: s.kp.id, kpTitle: s.kp.content || '', type: x.type, q: x.q }));
+  const seen = new Set();
+  const kpById = new Map(((p && p.kps) || []).map(k => [k && k.id, k]));
+  paperScopesOf(p).forEach(s => {
+    if (want && !want.has(s.key)) return;
+    s.list.forEach(x => {
+      const q = x.q;
+      if (!q) return;
+      let kpId = s.kind === 'fav' ? (x.kpId || '') : s.kp.id;
+      const kp = kpById.get(kpId);
+      const kpTitle = kp ? (kp.content || '') : '';
+      // 同一道题可能既在原练习组又在收藏夹里：按 kpId|题id 去重，不能双倍计权重
+      if (q.id) {
+        const dk = kpId + '|' + q.id;
+        if (seen.has(dk)) return;
+        seen.add(dk);
+      }
+      out.push({ kpId, kpTitle, type: x.type, q });
+    });
   });
   return out;
 }
+
+function paperPool(scopeKeys) { return paperPoolOf(proj(), scopeKeys); }
 
 function paperList() {
   const p = proj();
@@ -411,8 +456,12 @@ function openPaperPanel() {
     paperPanelSeen = new Set();
   }
   if (!paperPanelSel) paperPanelSel = new Set();
-  scopes.forEach(s => { if (!paperPanelSeen.has(s.kp.id)) paperPanelSel.add(s.kp.id); });
-  paperPanelSeen = new Set(scopes.map(s => s.kp.id));
+  // 新出现的练习组/知识点默认勾上；收藏夹不自动勾（要抽收藏夹用「只选收藏夹」或手动勾）
+  scopes.forEach(s => { if (s.kind !== 'fav' && !paperPanelSeen.has(s.key)) paperPanelSel.add(s.key); });
+  paperPanelSeen = new Set(scopes.filter(s => s.kind !== 'fav').map(s => s.key));
+  // 清掉已经不在了的旧范围（删掉的组/夹）
+  const validKeys = new Set(scopes.map(s => s.key));
+  Array.from(paperPanelSel).forEach(k => { if (!validKeys.has(k)) paperPanelSel.delete(k); });
   renderPaperPanel();
 }
 
@@ -427,17 +476,24 @@ function paperDefaultTitle() {
   return `随机组卷 · ${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function paperSelClick(kpId, on) {
+function paperSelClick(scopeKey, on) {
   if (!paperPanelSel) paperPanelSel = new Set();
-  if (on) paperPanelSel.add(kpId); else paperPanelSel.delete(kpId);
+  if (on) paperPanelSel.add(scopeKey); else paperPanelSel.delete(scopeKey);
   paperPanelSyncKinds(false);
 }
 
-function paperPanelAll(onlyDrill) {
+// mode: 'all' 全选（组 + 收藏夹）｜'drill' 只选练习组｜'fav' 只选收藏夹
+function paperPanelAll(mode) {
   const scopes = paperScopes();
-  if (onlyDrill && !scopes.some(s => s.drill)) { toast('当前没有可组卷的练习组', 'warning'); return; }
+  const m = mode === true ? 'drill' : (mode || 'all');
+  if (m === 'drill' && !scopes.some(s => s.kind === 'kp' && s.drill)) { toast('当前没有可组卷的练习组', 'warn'); return; }
+  if (m === 'fav' && !scopes.some(s => s.kind === 'fav')) { toast('还没有可组卷的收藏夹', 'warn'); return; }
   paperPanelSel = new Set();
-  scopes.forEach(s => { if (!onlyDrill || s.drill) paperPanelSel.add(s.kp.id); });
+  scopes.forEach(s => {
+    if (m === 'all') paperPanelSel.add(s.key);
+    else if (m === 'drill' && s.kind === 'kp' && s.drill) paperPanelSel.add(s.key);
+    else if (m === 'fav' && s.kind === 'fav') paperPanelSel.add(s.key);
+  });
   document.querySelectorAll('#paperScopeList input[type=checkbox]').forEach(b => {
     b.checked = paperPanelSel.has(b.getAttribute('data-kp'));
   });
@@ -506,7 +562,7 @@ function paperQuotaPreview() {
 // 同步「所选范围里各题型可用题数」和配额输入框；resetDefaults=true 时按默认重置所有可用题型
 function paperPanelSyncKinds(resetDefaults) {
   const scopes = paperScopes();
-  const selSet = paperPanelSel || new Set(scopes.map(s => s.kp.id));
+  const selSet = paperPanelSel || paperDefaultSel(scopes);
   const pool = paperPool(Array.from(selSet));
   const counts = paperKindCounts(pool);
   const kinds = paperPanelKinds.filter(k => (counts[k] || 0) > 0);
@@ -559,20 +615,33 @@ function paperPanelSyncKinds(resetDefaults) {
 function renderPaperPanel() {
   closePaperPanel();
   const scopes = paperScopes();
-  const sel = paperPanelSel || new Set(scopes.map(s => s.kp.id));
+  const sel = paperPanelSel || paperDefaultSel(scopes);
   paperPanelSel = sel;
   const totalPool = paperPool(Array.from(sel)).length;
-  paperPanelKinds = paperKindsInPool(paperPool(scopes.map(s => s.kp.id)));
+  paperPanelKinds = paperKindsInPool(paperPool(scopes.map(s => s.key)));
 
-  const rows = scopes.map(s => {
+  const kpScopes = scopes.filter(s => s.kind !== 'fav');
+  const favScopes = scopes.filter(s => s.kind === 'fav');
+  const rowHtml = s => {
     const badges = [`${s.total} 题`, s.wrong ? `<span style="color:var(--danger);">错 ${s.wrong}</span>` : '', s.untried ? `没做 ${s.untried}` : '']
       .filter(Boolean).join(' · ');
+    if (s.kind === 'fav') {
+      return `<label class="paper-scope-row">
+        <input type="checkbox" data-kp="${escapeHtml(s.key)}" ${sel.has(s.key) ? 'checked' : ''} onclick="paperSelClick(${jsStr(s.key)}, this.checked)">
+        <span class="paper-scope-name">📁 ${escapeHtml(s.folder.name || '收藏夹')}</span>
+        <span class="paper-scope-meta">${badges}</span>
+      </label>`;
+    }
     return `<label class="paper-scope-row">
-      <input type="checkbox" data-kp="${escapeHtml(s.kp.id)}" ${sel.has(s.kp.id) ? 'checked' : ''} onclick="paperSelClick(${jsStr(s.kp.id)}, this.checked)">
+      <input type="checkbox" data-kp="${escapeHtml(s.key)}" ${sel.has(s.key) ? 'checked' : ''} onclick="paperSelClick(${jsStr(s.key)}, this.checked)">
       <span class="paper-scope-name">${s.drill ? '🎯' : '📘'} ${escapeHtml(s.kp.content || '未命名')}</span>
       <span class="paper-scope-meta">${badges}</span>
     </label>`;
-  }).join('');
+  };
+  const rows = kpScopes.map(rowHtml).join('');
+  const favRows = favScopes.length
+    ? `<div style="font-size:.78rem;color:var(--text-muted);margin:10px 0 3px;line-height:1.5;">📁 收藏夹也是可选范围：只勾收藏夹就抽一套夹内题；同时勾原练习组不会重复出题</div>${favScopes.map(rowHtml).join('')}`
+    : '';
 
   const quotaInputs = paperPanelKinds.map((key, i) => `
     <div class="paper-quota-row">
@@ -606,11 +675,12 @@ function renderPaperPanel() {
         <div class="paper-sec-head">
           <span>抽题范围 · <span id="paperSelCount">${sel.size} / ${scopes.length}</span> · 共 <span id="paperPoolTotal">${totalPool}</span> 题</span>
           <span class="paper-sec-btns">
-            <button class="btn btn-sm btn-ghost" onclick="paperPanelAll(false)">全选</button>
-            <button class="btn btn-sm btn-ghost" onclick="paperPanelAll(true)">只选练习组</button>
+            <button class="btn btn-sm btn-ghost" onclick="paperPanelAll('all')">全选</button>
+            <button class="btn btn-sm btn-ghost" onclick="paperPanelAll('drill')">只选练习组</button>
+            ${favScopes.length ? `<button class="btn btn-sm btn-ghost" onclick="paperPanelAll('fav')" title="只勾收藏夹，抽一套夹内题">只选收藏夹</button>` : ''}
           </span>
         </div>
-        <div class="paper-scope-list" id="paperScopeList">${rows}</div>
+        <div class="paper-scope-list" id="paperScopeList">${rows}${favRows}</div>
       </div>
 
       <div class="paper-sec">
@@ -659,12 +729,12 @@ function renderPaperPanel() {
   document.body.insertAdjacentHTML('beforeend', html);
   paperPanelSyncKinds(true);
   paperPanelQuotaMode();
-  paperPanelSeen = new Set(scopes.map(s => s.kp.id));
+  paperPanelSeen = new Set(scopes.filter(s => s.kind !== 'fav').map(s => s.key));
 }
 
 function paperGenerate() {
   const sel = paperPanelSel ? Array.from(paperPanelSel) : null;
-  if (sel && !sel.length) { toast('先勾选至少一个知识点', 'error'); return; }
+  if (sel && !sel.length) { toast('先勾选至少一个范围', 'error'); return; }
   const pool = paperPool(sel);
   if (!pool.length) { toast('选中的范围里没有可判分的题', 'error'); return; }
 
@@ -706,7 +776,7 @@ function paperGenerate() {
   const items = paperPick(pool, cfg);
   if (!items.length) { toast('没抽到题，检查一下范围与题量', 'error'); return; }
   if (items.length < cfg.count) toast(`题库只够 ${items.length} 题（要 ${cfg.count} 题）`, 'warn');
-  if (!paperConfirmReplaceDraft()) return;
+  if (!paperCanStartNewDraft()) return;
   closePaperPanel();
   startPaper(items, cfg);
 }
@@ -750,6 +820,7 @@ function startPaper(items, cfg) {
     idx: 0,
     answers: {},
     startedAt: Date.now(),
+    elapsedMs: 0,
     submitted: false,
     result: null,
     timer: null,
@@ -766,15 +837,68 @@ function startPaper(items, cfg) {
 }
 
 // ── 随机卷草稿：中途退出不交卷时保存在本地，回到列表可继续 ──
+// 一个项目可以留多份未交卷草稿（上限 PAPER_DRAFT_MAX），新建卷不再覆盖旧的
+const PAPER_DRAFT_MAX = 20;
 
-function paperHasDraft() {
-  const p = proj();
-  return !!(p && p.paperDraft && Array.isArray(p.paperDraft.items) && p.paperDraft.items.length);
+// 当前项目的草稿列表；兼容旧版单份 paperDraft，自动搬进列表
+function paperDraftsOf(p) {
+  if (!p) return [];
+  if (!Array.isArray(p.paperDrafts)) p.paperDrafts = [];
+  if (p.paperDraft && Array.isArray(p.paperDraft.items) && p.paperDraft.items.length) {
+    const old = p.paperDraft;
+    if (!p.paperDrafts.some(d => d && d.id === old.id)) p.paperDrafts.push(old);
+  }
+  if (p.paperDraft !== undefined) delete p.paperDraft;
+  if (p.paperDrafts.length) p.paperDrafts = p.paperDrafts.filter(d => d && Array.isArray(d.items) && d.items.length);
+  return p.paperDrafts;
 }
 
-function paperConfirmReplaceDraft() {
-  if (!paperHasDraft()) return true;
-  return confirm('当前有一份未交卷的随机卷草稿，开始新卷会覆盖这份草稿。是否继续？');
+// 草稿满了就不再开新卷：提示先删旧的，不自动覆盖、不静默淘汰
+function paperCanStartNewDraft() {
+  if (paperDraftsOf(proj()).length < PAPER_DRAFT_MAX) return true;
+  toast('未交卷草稿已有 ' + PAPER_DRAFT_MAX + ' 份，请先在「卷子记录」里删掉一份旧的，再组新卷', 'error');
+  return false;
+}
+
+// 按 id 删掉一份草稿（不传 id 时删最后一份）；找不到返回 false
+function paperRemoveDraft(p, draftId) {
+  const drafts = paperDraftsOf(p);
+  const i = draftId ? drafts.findIndex(x => x.id === draftId) : drafts.length - 1;
+  if (i < 0) return false;
+  drafts.splice(i, 1);
+  return true;
+}
+
+// 草稿的用时文案：已用时（不限时）；设了总时长再加剩余时间
+function paperDraftTimeText(d) {
+  const used = Math.max(0, (d && d.elapsedMs) || 0) / 1000;
+  const out = ['已用时 ' + examFmtTime(used)];
+  const limit = (d && d.limitMs) || 0;
+  if (limit > 0) out.push('剩余 ' + examFmtTime(Math.max(0, limit / 1000 - used)));
+  return out.join(' · ');
+}
+
+// 把当前随机卷作答状态拷成一份草稿记录（含已累计的卷面用时，不含离开卷面的时间）
+function paperDraftFromState(st, now) {
+  const t = now === undefined ? Date.now() : now;
+  return {
+    id: st.paper.id || uid(),
+    title: st.paper.title || (st.paper.cfg && st.paper.cfg.title) || paperDefaultTitle(),
+    at: st.paper.at || t,
+    updatedAt: t,
+    idx: Math.max(0, st.idx || 0),
+    answers: JSON.parse(JSON.stringify(st.answers || {})),
+    limitMs: st.limitMs || 0,
+    elapsedMs: Math.round(examElapsedMs(st, t)),
+    cfg: JSON.parse(JSON.stringify(st.paper.cfg || {})),
+    items: (st.list || []).map(x => ({
+      qid: x.q.id,
+      kpId: x.kpId,
+      type: x.type,
+      optOrder: x.view && x.view._optOrder ? x.view._optOrder.slice() : null,
+      scoreOverride: x.scoreOverride || 0
+    }))
+  };
 }
 
 let paperDraftTimer = null;
@@ -784,25 +908,19 @@ function paperSaveDraft() {
   const st = examState;
   if (!st || !st.paper || st.submitted || !st.list || !st.list.length) return;
   const p = proj();
-  p.paperDraft = {
-    id: st.paper.id || uid(),
-    title: st.paper.title || (st.paper.cfg && st.paper.cfg.title) || paperDefaultTitle(),
-    at: st.paper.at || Date.now(),
-    startedAt: st.startedAt || Date.now(),
-    idx: Math.max(0, st.idx || 0),
-    answers: JSON.parse(JSON.stringify(st.answers || {})),
-    limitMs: st.limitMs || 0,
-    cfg: JSON.parse(JSON.stringify(st.paper.cfg || {})),
-    items: st.list.map(x => ({
-      qid: x.q.id,
-      kpId: x.kpId,
-      type: x.type,
-      optOrder: x.view && x.view._optOrder ? x.view._optOrder.slice() : null,
-      scoreOverride: x.scoreOverride || 0
-    }))
-  };
+  const now = Date.now();
+  const rec = paperDraftFromState(st, now);
+  const drafts = paperDraftsOf(p);
+  const i = drafts.findIndex(d => d.id === rec.id);
+  if (i >= 0) drafts[i] = rec; else drafts.push(rec);
+  // 新建时已卡过上限，这里只做防御：真超了也只淘汰最久没动过的那份
+  while (drafts.length > PAPER_DRAFT_MAX) {
+    let oldest = 0;
+    drafts.forEach((d, k) => { if ((d.updatedAt || 0) < (drafts[oldest].updatedAt || 0)) oldest = k; });
+    drafts.splice(oldest, 1);
+  }
   saveData(data);
-  st.draftSavedAt = Date.now();
+  st.draftSavedAt = now;
   const savedEl = document.getElementById('examDraftState');
   if (savedEl) savedEl.textContent = ' · 草稿已保存 ' + examClockText(st.draftSavedAt);
 }
@@ -819,27 +937,33 @@ function paperScheduleDraftSave() {
 function paperClearDraftAfterSubmit(paperId) {
   if (paperDraftTimer) { clearTimeout(paperDraftTimer); paperDraftTimer = null; }
   const p = proj();
-  if (p && p.paperDraft && (!paperId || p.paperDraft.id === paperId)) p.paperDraft = null;
+  if (!p || !paperId) return;
+  paperRemoveDraft(p, paperId);
 }
 
-function paperResumeDraft() {
+function paperResumeDraft(draftId) {
   const p = proj();
-  const d = p && p.paperDraft;
-  if (!d || !Array.isArray(d.items) || !d.items.length) { renderPaperHist(); return; }
+  const drafts = paperDraftsOf(p);
+  if (!drafts.length) { renderPaperHist(); return; }
+  const di = draftId ? drafts.findIndex(x => x.id === draftId) : 0;
+  if (draftId && di < 0) { renderPaperHist(); return; }
+  const at = di >= 0 ? di : 0;
+  const d = drafts[at];
+  if (!d) { renderPaperHist(); return; }
   const cfg = d.cfg || {};
   const list = [];
   let missing = 0;
-  d.items.forEach(di => {
-    const hit = paperFindQuestion(di.qid);
+  d.items.forEach(it => {
+    const hit = paperFindQuestion(it.qid);
     if (!hit) { missing++; return; }
     let view = null;
-    if (cfg.shuffleOptions && Array.isArray(di.optOrder)) view = paperShuffleView(hit.q, null, di.optOrder);
-    const scoreOverride = Number(di.scoreOverride) || 0;
+    if (cfg.shuffleOptions && Array.isArray(it.optOrder)) view = paperShuffleView(hit.q, null, it.optOrder);
+    const scoreOverride = Number(it.scoreOverride) || 0;
     if (scoreOverride > 0) view = Object.assign({}, view || hit.q, { score: scoreOverride });
     list.push({
       type: hit.type,
       q: hit.q,
-      kpId: di.kpId || hit.kpId || '',
+      kpId: it.kpId || hit.kpId || '',
       view,
       kind: paperKindOf(hit.q),
       optOrder: view && view._optOrder ? view._optOrder.slice() : null,
@@ -847,7 +971,7 @@ function paperResumeDraft() {
     });
   });
   if (!list.length) {
-    p.paperDraft = null;
+    drafts.splice(at, 1);
     saveData(data);
     renderPaperHist();
     toast('草稿里的题目已不在题库中，无法继续', 'error');
@@ -863,7 +987,8 @@ function paperResumeDraft() {
     list,
     idx,
     answers: d.answers && typeof d.answers === 'object' ? d.answers : {},
-    startedAt: d.startedAt || Date.now(),
+    startedAt: Date.now(),
+    elapsedMs: Number(d.elapsedMs) || 0,
     submitted: false,
     result: null,
     timer: null,
@@ -885,11 +1010,13 @@ function paperResumeDraft() {
   paperSaveDraft();
 }
 
-function paperDiscardDraft() {
+function paperDiscardDraft(draftId) {
   const p = proj();
-  if (!p || !p.paperDraft) return;
+  const drafts = paperDraftsOf(p);
+  if (!drafts.length) return;
+  if (draftId && !drafts.some(x => x.id === draftId)) return;
   if (!confirm('确定放弃这份未交卷的随机卷草稿吗？')) return;
-  p.paperDraft = null;
+  paperRemoveDraft(p, draftId);
   saveData(data);
   renderPaperHist();
   toast('已放弃随机卷草稿', 'info');
@@ -928,7 +1055,7 @@ function paperAgain() {
   if (!pool.length) { toast('题库里已经找不到可抽的题了', 'error'); return; }
   const items = paperPick(pool, cfg);
   if (!items.length) { toast('没抽到题，检查一下范围与题量', 'error'); return; }
-  if (!paperConfirmReplaceDraft()) return;
+  if (!paperCanStartNewDraft()) return;
   startPaper(items, cfg);
 }
 
@@ -947,10 +1074,9 @@ function renderPaperHist() {
   const box = document.getElementById('paperHistList');
   if (!card || !box) return;
   const list = paperList().slice().sort((a, b) => b.at - a.at);
-  const draft = proj().paperDraft;
-  let draftHtml = '';
-  if (draft && Array.isArray(draft.items) && draft.items.length) {
-    const dd = new Date(draft.at || draft.startedAt || Date.now());
+  const drafts = paperDraftsOf(proj()).slice().sort((a, b) => (b.updatedAt || b.at || 0) - (a.updatedAt || a.at || 0));
+  const draftsHtml = drafts.map(draft => {
+    const dd = new Date(draft.updatedAt || draft.at || Date.now());
     const dwhen = (dd.getMonth() + 1) + '月' + dd.getDate() + '日 ' + String(dd.getHours()).padStart(2, '0') + ':' + String(dd.getMinutes()).padStart(2, '0');
     let done = 0;
     draft.items.forEach(it => {
@@ -958,20 +1084,21 @@ function renderPaperHist() {
       if (!hit) return;
       if (typeof examAnswerEmpty === 'function' && !examAnswerEmpty((draft.answers || {})[hit.q.id], hit.q)) done++;
     });
-    draftHtml = `<div class="paper-hist-row paper-draft-row">
+    const did = jsStr(draft.id);
+    return `<div class="paper-hist-row paper-draft-row">
       <div class="paper-hist-main">
         <strong>${escapeHtml(draft.title || (draft.cfg && draft.cfg.title) || '随机组卷')}</strong>
-        <span class="paper-hist-meta">未交卷草稿 · ${dwhen} · 已答 ${done} / ${draft.items.length} 题</span>
+        <span class="paper-hist-meta">未交卷草稿 · 最后作答 ${dwhen} · 已答 ${done} / ${draft.items.length} 题 · ${paperDraftTimeText(draft)}</span>
       </div>
       <div class="btn-row">
-        <button class="btn btn-sm btn-primary" onclick="paperResumeDraft()" title="继续作答这份随机卷">▶ 继续作答</button>
-        <button class="btn btn-sm btn-ghost" onclick="paperDiscardDraft()" title="放弃这份草稿">🗑</button>
+        <button class="btn btn-sm btn-primary" onclick="paperResumeDraft(${did})" title="继续作答这份随机卷">▶ 继续作答</button>
+        <button class="btn btn-sm btn-ghost" onclick="paperDiscardDraft(${did})" title="放弃这份草稿">🗑</button>
       </div>
     </div>`;
-  }
-  if (!list.length && !draftHtml) { card.style.display = 'none'; return; }
+  }).join('');
+  if (!list.length && !draftsHtml) { card.style.display = 'none'; return; }
   card.style.display = '';
-  box.innerHTML = draftHtml + list.map(r => {
+  box.innerHTML = draftsHtml + list.map(r => {
     const d = new Date(r.at);
     const when = (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
     const n = (r.items || []).length;
@@ -1006,7 +1133,7 @@ function paperRetry(id, onlyWrong) {
     return;
   }
   if (missing) toast(`有 ${missing} 道题已不在题库里，已跳过`, 'warn');
-  if (!paperConfirmReplaceDraft()) return;
+  if (!paperCanStartNewDraft()) return;
   startPaper(items, Object.assign({}, rec.cfg, { scope: null }));
 }
 

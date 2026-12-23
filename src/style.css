@@ -375,6 +375,12 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
 .drill-title { font-size: .92rem; font-weight: 600; margin-bottom: 4px; }
 .drill-meta { font-size: .78rem; color: var(--text-muted); }
 .drill-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+/* 练习组收藏夹 */
+.drill-fav-btn.fav-on { color: var(--warning); border-color: var(--warning); font-weight: 600; }
+.fav-item { border-left-color: var(--warning); }
+.fav-card { max-width: 520px; }
+.fav-pick-row { padding: 7px 4px; }
+#favListBox { margin-bottom: 4px; }
 .drill-bar { height: 6px; margin-top: 8px; }
 #drillActions { justify-content: flex-end; }
 .drill-pos-retry { color: var(--warning); font-weight: 600; }

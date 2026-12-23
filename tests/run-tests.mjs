@@ -37,6 +37,7 @@ const src = [
   fn('08-study.js', 'normalizeFillText'),
   fn('08-study.js', 'levenshtein'),
   fn('08-study.js', 'checkFillAnswer'),
+  fn('08-study.js', 'consumeCorrectionCredit'),
   fn('05-ai-generator.js', 'normOptionText'),
   fn('05-ai-generator.js', 'dedupeBy'),
   fn('05-ai-generator.js', 'validateAndRepair'),
@@ -59,9 +60,11 @@ const src = [
   read('04-engine.js').match(/const DEFAULT_REVIEW_DAYS = [^\n]+;/)[0],
   fn('04-engine.js', 'answerableQs'),
   fn('04-engine.js', 'isPendingKP'),
+  fn('07-ui-state.js', 'topBarProgressModel'),
   fn('04-engine.js', 'getLevelOrder'),
   fn('04-engine.js', 'normalizeCurrentLevel'),
   fn('04-engine.js', 'previousLevelOf'),
+  fn('04-engine.js', 'classifyLevelQuestions'),
   fn('04-engine.js', 'failReviewDue'),
   fn('04-engine.js', 'questionTypeLabel'),
   fn('13-extract.js', 'normalizeForMatch'),
@@ -83,6 +86,7 @@ const src = [
   fn('13-drill.js', 'drillAllQuestions'),
   fn('13-drill.js', 'drillAnswerable'),
   fn('13-drill.js', 'drillGroupStats'),
+  fn('13-drill.js', 'drillGroupProgressText'),
   fn('13-drill.js', 'drillTierRank'),
   fn('13-drill.js', 'drillSortByTier'),
   fn('13-drill.js', 'drillSessionSnapshot'),
@@ -90,7 +94,24 @@ const src = [
   fn('13-drill.js', 'drillRetryGap'),
   fn('13-drill.js', 'drillRetryPos'),
   fn('13-drill.js', 'drillSessionRestore'),
+  fn('13-drill.js', 'drillFolderSnapMatches'),
   fn('13-drill.js', 'drillViewOf'),
+  read('13-favorites.js').match(/const FAV_DEFAULT_NAME = [^\n]+;/)[0],
+  fn('13-favorites.js', 'favFolders'),
+  fn('13-favorites.js', 'favUniqueName'),
+  fn('13-favorites.js', 'favCreateFolder'),
+  fn('13-favorites.js', 'favRenameFolder'),
+  fn('13-favorites.js', 'favRemoveFolder'),
+  fn('13-favorites.js', 'favHasItem'),
+  fn('13-favorites.js', 'favSetItem'),
+  fn('13-favorites.js', 'favQuestionFolders'),
+  fn('13-favorites.js', 'favIsQuestion'),
+  fn('13-favorites.js', 'favRemoveKpRefs'),
+  fn('13-favorites.js', 'favResolveItems'),
+  fn('13-favorites.js', 'favFolderStats'),
+  fn('13-favorites.js', 'favFolderProgressText'),
+  fn('13-favorites.js', 'favSourceKey'),
+  fn('13-favorites.js', 'favMergeFromProject'),
   fn('10-import-export.js', 'drillStats'),
   read('04-engine.js').match(/const RESPAWN_DAYS = [^\n]+;/)[0],
   fn('06-manual.js', 'parseManualText'),
@@ -145,17 +166,19 @@ const src = [
   fn('16-exam.js', 'jsonHasKnowledge'),
   fn('16-exam.js', 'jsonKnowledgeGroups'),
   fn('16-exam.js', 'jsonKnowledgeGroupCount'),
+  fn('16-exam.js', 'jsonStudyEligibility'),
   fn('16-exam.js', 'buildJSONKP'),
   fn('16-exam.js', 'buildJSONKPs'),
   fn('16-exam.js', 'agentPromptText'),
   fn('16-exam.js', 'examFullScore'),
   fn('16-exam.js', 'examScoreQuestion'),
-  read('16-exam.js').match(/const EXAM_SELF_LEVELS = [\s\S]*?\];/)[0],
-  fn('16-exam.js', 'examSelfRatio'),
   fn('16-exam.js', 'examSelfTierByRatio'),
   fn('17-qa.js', 'qaFingerprint'),
   fn('17-qa.js', 'qaCacheOf'),
   fn('17-qa.js', 'qaChatSlice'),
+  fn('17-qa.js', 'qaOptionLines'),
+  fn('17-qa.js', 'qaChoiceAnswerText'),
+  fn('17-qa.js', 'qaQuestionDigest'),
   read('18-paper.js').match(/const PAPER_KINDS = \[[\s\S]*?\];/)[0],
   read('18-paper.js').match(/const PAPER_DEFAULT_QUOTA = [^\n]+;/)[0],
   read('18-paper.js').match(/const PAPER_DEFAULT_SCORE = [^\n]+;/)[0],
@@ -180,9 +203,21 @@ const src = [
   fn('18-paper.js', 'paperShuffleArr'),
   fn('18-paper.js', 'paperPick'),
   fn('18-paper.js', 'paperShuffleView'),
+  fn('18-paper.js', 'paperScopesOf'),
+  fn('18-paper.js', 'paperDefaultSel'),
+  fn('18-paper.js', 'paperPoolOf'),
+  fn('16-exam.js', 'examFmtTime'),
+  fn('16-exam.js', 'examElapsedMs'),
+  read('18-paper.js').match(/const PAPER_DRAFT_MAX = [^\n]+;/)[0],
+  fn('18-paper.js', 'paperDefaultTitle'),
+  fn('18-paper.js', 'paperDraftsOf'),
+  fn('18-paper.js', 'paperRemoveDraft'),
+  fn('18-paper.js', 'paperDraftTimeText'),
+  fn('18-paper.js', 'paperDraftFromState'),
   fn('18-paper.js', 'paperPrintHtml'),
   fn('03-store.js', 'todayKey'),
   fn('03-store.js', 'ensureToday'),
+  fn('03-store.js', 'snapshotForSave'),
   fn('15-boot.js', 'normalizeKpDrill'),
 ].join('\n');
 
@@ -190,13 +225,16 @@ const ctx = vm.createContext({ console, Date, Math, String, Array, Set, Object, 
 vm.runInContext(src, ctx);
 
 const {
-  normalizeFillText, levenshtein, checkFillAnswer, normOptionText,
+  normalizeFillText, levenshtein, checkFillAnswer, consumeCorrectionCredit, normOptionText,
   validateAndRepair, splitIntoChunks, mergeProgressItem, countEffectiveChars, estimateKnowledgePoints, splitChunkInHalf,
   normalizeForMatch, splitForExtract, countQuestionNumbers,
   findSourceSnippet, verifyExtracted, parseExtractResult,
-  answerableQs, isPendingKP, getLevelOrder, buildExtractedKP,
-  drillAllQuestions, drillAnswerable, drillGroupStats, drillTierRank, drillSortByTier,
-  drillSessionSnapshot, drillSnapProgress, drillRetryGap, drillRetryPos, drillSessionRestore, drillViewOf, drillStats, parseManualText,
+  answerableQs, isPendingKP, getLevelOrder, classifyLevelQuestions, buildExtractedKP,
+  drillAllQuestions, drillAnswerable, drillGroupStats, drillGroupProgressText, drillTierRank, drillSortByTier,
+  drillSessionSnapshot, drillSnapProgress, drillRetryGap, drillRetryPos, drillSessionRestore, drillFolderSnapMatches, drillViewOf, drillStats, parseManualText,
+  favFolders, favUniqueName, favCreateFolder, favRenameFolder, favRemoveFolder, favHasItem, favSetItem,
+  favQuestionFolders, favIsQuestion, favRemoveKpRefs, favResolveItems, favFolderStats, favFolderProgressText, favSourceKey, favMergeFromProject,
+  paperScopesOf, paperDefaultSel, paperPoolOf,
   normalizeBaseUrl, getBaseUrl, chatCompletionsUrl, stripCodeFences, parseSSE, describeApiError,
   stripLineDecor, scanQuestionHeads, splitOversizedBlock, computeMissingNumbers, safeParseJSON, dedupeExtractItems,
   parseSplitResult, buildKPQuestionsPrompt, mergeKPsToOne,
@@ -208,15 +246,16 @@ const {
   backupFileName,
   isClozeGroup, clozeSubAnswerIdx, gradeClozeGroup, clozeAnswerString,
   jsonTypeKind, parseBlanksFromAnswer, normalizeQuestionItem, parseQuestionJSON, agentPromptText, examFullScore, examScoreQuestion,
-  buildJSONQuestion, jsonHasKnowledge, jsonKnowledgeGroups, jsonKnowledgeGroupCount, buildJSONKP, buildJSONKPs,
-  examSelfRatio, examSelfTierByRatio, qaFingerprint, qaCacheOf, qaChatSlice,
+  buildJSONQuestion, jsonHasKnowledge, jsonKnowledgeGroups, jsonKnowledgeGroupCount, jsonStudyEligibility, buildJSONKP, buildJSONKPs,
+  examSelfTierByRatio, qaFingerprint, qaCacheOf, qaChatSlice,
+  qaOptionLines, qaChoiceAnswerText, qaQuestionDigest,
   paperKindFamily, paperKindLabel, paperKindSortNum, paperKindCompare, paperKindDefaultScore, paperScoreForKind, paperKindBaseQuota,
   paperKindOf, paperKindsInPool, paperQuotaTotal, paperKindCounts, paperKindScoreDefault, paperDefaultPlan,
   paperWeight, paperWeightedOne, paperShuffleArr, paperPick, paperShuffleView,
-  paperPrintHtml,
-  escapeHtml, jsStr, stripQuestionTypePrefix, safeImageDataUrl, kpImageIds, projectImageIds, normalizeCurrentLevel, previousLevelOf, failReviewDue, questionTypeLabel, todayKey, ensureToday,
+  paperPrintHtml, paperDraftsOf, paperRemoveDraft, paperDraftTimeText, paperDraftFromState, examFmtTime, examElapsedMs,
+  escapeHtml, jsStr, stripQuestionTypePrefix, safeImageDataUrl, kpImageIds, projectImageIds, normalizeCurrentLevel, previousLevelOf, failReviewDue, questionTypeLabel, todayKey, ensureToday, snapshotForSave,
   loadImagesFrom, hasBackupImageMap,
-  normalizeKpDrill
+  normalizeKpDrill, topBarProgressModel
 } = ctx;
 
 let passed = 0;
@@ -244,6 +283,18 @@ test('短答案不放水（2 字错 1 字判错）', () => {
 });
 test('长答案容忍个别错字', () => {
   assert.equal(checkFillAnswer('土地与设施的利用效果', '土地与设施的利用效率'), true);
+});
+test('“答案有误”纠错：答对的题只改答案键不补记答对，答错的题才补记一次', () => {
+  // 答对后点纠错：面板不会置 _correctingAfterWrong（或为 false），不补记
+  const qRight = { answer: '甲', _correctingAfterWrong: false };
+  assert.equal(consumeCorrectionCredit(qRight), false);
+  assert.equal(consumeCorrectionCredit({ answer: '甲' }), false);
+  assert.equal(consumeCorrectionCredit(null), false);
+  // 答错后点纠错：补记一次答对，标记只能消费一次
+  const qWrong = { answer: '甲', _correctingAfterWrong: true };
+  assert.equal(consumeCorrectionCredit(qWrong), true);
+  assert.equal(qWrong._correctingAfterWrong, undefined);
+  assert.equal(consumeCorrectionCredit(qWrong), false);
 });
 
 console.log('\n[2] 题目质检');
@@ -562,12 +613,15 @@ test('练习组统计：题数 / 错题 / 轮数', () => {
   assert.equal(s.tried, 1);
   assert.equal(s.seen, 1);
   assert.equal(s.mastered, 0);
+  assert.equal(drillGroupProgressText(kp), '已作答 1/2（完成首轮） · 已掌握 0/2（全对达标）');
   kp.questions.choice[1].tries = 1; kp.questions.choice[1].correct = 1;
   const s2 = drillGroupStats(kp);
   assert.equal(s2.seen, 2);
   assert.equal(s2.mastered, 1);
+  assert.equal(drillGroupProgressText(kp), '已作答 2/2（完成首轮） · 已掌握 1/2（全对达标）');
   kp.questions.choice[1].lastPartial = true;
   assert.equal(drillGroupStats(kp).mastered, 0);
+  assert.equal(drillGroupProgressText(kp), '已作答 2/2（完成首轮） · 已掌握 0/2（全对达标）');
   assert.equal(s.rounds, 2);
 });
 
@@ -1029,6 +1083,34 @@ test('多选题判定：标记 / 字母串 / 分号连接都能认', () => {
   assert.equal(isMultiQuestion({ type: 'choice', judge: true, options: ['正确', '错误'], answer: '正确' }), false);
   assert.equal(isMultiQuestion({ type: 'choice', options: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'], answer: 'AH' }), true);
   assert.equal(isMultiQuestion({ type: 'choice', options: ['正确', '错误'], answer: 'TRUE' }), false);
+});
+
+test('单选不被选项原文里的分号误判成多选（第8周第4、20题实测）', () => {
+  // 第4题：正确项 C 原文里带半角分号
+  const opts4 = [
+    '非农业人口工作和生活地域即为“城镇”，农业人口工作和生活地域即为“乡村”',
+    '在国有土地上建设区域为“城镇”，在集体所有土地上建设地区和集体所有土地上非建设区为“乡村”',
+    '“城镇”是指我国市镇建制和行政区域基础区域，包括城区和镇区;“乡村”是指城镇以外其他区域',
+    '从事二、三产业地域即为“城镇”，从事第一产业地域即为“乡村”'
+  ];
+  const q4 = { type: 'choice', options: opts4, answer: 'C', multi: false };
+  assert.equal(isMultiQuestion(q4), false);
+  const v4 = paperShuffleView(q4, () => 0.42);
+  assert.ok(v4, '选项应该能乱序');
+  assert.equal(isMultiQuestion(v4), false);   // 乱序后答案是带分号的选项原文，不能再被当多选
+  // 第20题：四个选项原文都带全角分号
+  const opts20 = ['5000㎡；2500㎡', '2500㎡；5000㎡', '5000㎡；5000㎡', '10000㎡；5000㎡'];
+  const q20 = { type: 'choice', options: opts20, answer: 'A', multi: false };
+  assert.equal(isMultiQuestion(q20), false);
+  const v20 = paperShuffleView(q20, () => 0.42);
+  assert.ok(v20, '选项应该能乱序');
+  assert.equal(isMultiQuestion(v20), false);
+  // 没写 multi 的老数据：答案整段就是带分号的某一个选项，也按单选
+  assert.equal(isMultiQuestion({ type: 'choice', options: opts20, answer: 'A' }), false);
+  assert.equal(isMultiQuestion({ type: 'choice', options: opts20, answer: '5000㎡；2500㎡' }), false);
+  // 明确标了单选就不再反推；真是多选的照旧认得出
+  assert.equal(isMultiQuestion({ type: 'choice', options: ['甲', '乙', '丙'], answer: '甲；乙', multi: false }), false);
+  assert.equal(isMultiQuestion({ type: 'choice', options: ['甲', '乙', '丙'], answer: '甲；乙' }), true);
 });
 
 test('多选答案归一：字母串 / 顿号 / 选项原文都能落到选项上', () => {
@@ -1740,12 +1822,7 @@ test('主观题不自动判分，留给交卷后自评', () => {
   assert.equal(r.full, 5);
 });
 
-test('主观题自评按踩点给分：档位比例与熟练度档位', () => {
-  assert.equal(examSelfRatio('full'), 1);
-  assert.equal(examSelfRatio('most'), 0.75);
-  assert.equal(examSelfRatio('some'), 0.4);
-  assert.equal(examSelfRatio('none'), 0);
-  assert.equal(examSelfRatio('不存在的档位'), 0);
+test('主观题自评按踩点给分：得分比例 → 熟练度档位', () => {
   // 熟练度：接近满分算全对，有分就算部分对，0 分才算全错（答错不倒扣）
   assert.equal(examSelfTierByRatio(1), 'full');
   assert.equal(examSelfTierByRatio(0.95), 'full');
@@ -1753,6 +1830,59 @@ test('主观题自评按踩点给分：档位比例与熟练度档位', () => {
   assert.equal(examSelfTierByRatio(0.4), 'partial');
   assert.equal(examSelfTierByRatio(0.05), 'partial');
   assert.equal(examSelfTierByRatio(0), 'wrong');
+});
+
+test('刷题选题：冷却中的题不算达标，整批都在冷却时单独标出', () => {
+  const mk = (id, streak) => ({ id, streak });
+  // 全在冷却池：不能算 done（否则会跳级），要放到 cooling 里等放松
+  const c1 = classifyLevelQuestions([mk('a', 1)], 2, ['a']);
+  assert.equal(c1.done, false);
+  assert.equal(c1.fresh.length, 0);
+  assert.equal(c1.cooling.length, 1);
+  // 有不在池里的题：可直接选
+  const c2 = classifyLevelQuestions([mk('a', 1), mk('b', 1)], 2, ['a']);
+  assert.equal(c2.fresh.length, 1);
+  assert.equal(c2.fresh[0].id, 'b');
+  assert.equal(c2.cooling.length, 1);
+  // 都达标了（连对够了）才是 done
+  const c3 = classifyLevelQuestions([mk('a', 2), mk('b', 3)], 2, ['a', 'b']);
+  assert.equal(c3.done, true);
+  assert.equal(c3.fresh.length + c3.cooling.length, 0);
+  // 题组式完型不进刷题池
+  const cloze = { id: 'z', type: 'choice', subs: [{ options: ['A. 甲', 'B. 乙'] }] };
+  assert.equal(answerableQs([cloze, { id: 'n', needsAnswer: true }, { id: 'ok', type: 'choice', options: ['甲', '乙'], answer: '甲' }]).length, 1);
+});
+
+test('存盘快照：当前题和题目上的运行态字段不进存档，知识点自己的进度字段保留', () => {
+  const d = {
+    activeProjectId: 'p1',
+    currentKP: { id: 'k1' },
+    currentQuestion: { id: 'q1' },
+    projects: [{
+      id: 'p1',
+      kps: [
+        { id: 'k1', content: '甲', _peakLevel: 'short_answer', _wasCorrectBefore: true, questions: {
+          choice: [{ id: 'q1', text: '甲？', streak: 1, _shuffledAnswer: 'B', _letterMap: { A: 'B' }, _multi: false }],
+          fill_blank: [], short_answer: []
+        } },
+        { id: 'k2', content: '无题知识点' }
+      ]
+    }]
+  };
+  const snap = snapshotForSave(d);
+  assert.equal(snap.currentKP, undefined);
+  assert.equal(snap.currentQuestion, undefined);
+  const kp = snap.projects[0].kps[0];
+  assert.equal(kp._peakLevel, 'short_answer');
+  assert.equal(kp._wasCorrectBefore, true);
+  const q = kp.questions.choice[0];
+  assert.equal(q.streak, 1);
+  assert.equal(q._shuffledAnswer, undefined);
+  assert.equal(q._letterMap, undefined);
+  assert.equal(kp.questions.fill_blank.length, 0);
+  // 原对象不受影响
+  assert.equal(d.projects[0].kps[0].questions.choice[0]._shuffledAnswer, 'B');
+  assert.equal(d.currentKP.id, 'k1');
 });
 
 test('备份文件名：项目名 + 本地时间，比 iso 时间戳好认', () => {
@@ -1811,6 +1941,66 @@ test('没有 knowledge 的整卷 JSON 仍作为练习组（不晋级、不斩杀
   assert.equal(kp.questions.choice.length, 1);
 });
 
+test('准入刷题：三级题组（单选/多选/填空/简答）整份通过', () => {
+  const parsed = parseQuestionJSON(JSON.stringify([
+    { no: 1, type: '单选', body: ['甲的定义是？'], options: ['A', 'B', 'C', 'D'], answer: 'A', knowledge: '第1章·（一）甲' },
+    { no: 2, type: '多选', body: ['甲包括？'], options: ['A. 子', 'B. 丑', 'C. 寅'], answer: 'A、B', knowledge: '第1章·（一）甲' },
+    { no: 3, type: '填空', body: ['甲是____。'], answer: 'A', knowledge: '第1章·（一）甲' },
+    { no: 4, type: '简答', body: ['简述甲。'], answer: '甲的定义', knowledge: '第1章·（一）甲' },
+    { no: 5, type: '单选', body: ['乙属于？'], options: ['甲', '乙'], answer: '乙', knowledge: ['第1章·（二）乙'] },
+    { no: 6, type: '填空', body: ['乙是____。'], answer: '乙', knowledge: '第1章·（二）乙' }
+  ]));
+  const chk = jsonStudyEligibility(parsed.items, parsed.unsupported.length);
+  assert.equal(chk.ok, true);
+  assert.equal(chk.groups, 2);
+  assert.equal(chk.crossType, 2);
+  assert.equal(chk.multiKnowledge, 0);
+  assert.equal(chk.reasons.length, 0);
+});
+
+test('准入刷题：成卷题库（部分题没出处、挂多个知识点、混着完型/共用选项/小问/图题）被拒', () => {
+  const parsed = parseQuestionJSON(JSON.stringify([
+    { no: 1, type: '单选题', body: ['甲'], options: ['A. 子', 'B. 丑'], answer: 'A', knowledge: ['城镇化的动力'] },
+    { no: 2, type: '完形填空', body: ['短文'], gestalt: [{ no: '(1)', options: ['A. 子', 'B. 丑'] }], answer: '(1)A', knowledge: ['城镇化的动力'] },
+    { no: 3, type: '共用选项题', body: ['说明'], options: ['A. 甲', 'B. 乙'], subquestions: ['(1) 一', '(2) 二'], answer: '(1)A (2)B', knowledge: '城镇化的动力' },
+    { no: 4, type: '简答题', body: ['材料：（1）问题一（2）问题二'], answer: '（1）答一（2）答二', knowledge: '城镇化的动力' },
+    { no: 5, type: '单选题', body: ['看图', { img: 1 }], options: ['A. 子', 'B. 丑'], answer: 'A', knowledge: '城镇化的动力' },
+    { no: 6, type: '单选题', body: ['乙'], options: ['A. 子', 'B. 丑'], answer: 'A', knowledge: ['知识点A', '知识点B'] },
+    { no: 7, type: '单选题', body: ['丙'], options: ['A. 子', 'B. 丑'], answer: 'A' }
+  ]));
+  const chk = jsonStudyEligibility(parsed.items, parsed.unsupported.length);
+  assert.equal(chk.ok, false);
+  assert.equal(chk.noKnowledge, 1);
+  assert.equal(chk.multiKnowledge, 1);
+  assert.equal(chk.hasParts, 1);
+  assert.equal(chk.hasImages, 1);
+  assert.equal(chk.badKinds.join('、').includes('完型填空'), true);
+  assert.equal(chk.badKinds.join('、').includes('共用选项题'), true);
+  assert.equal(chk.reasons.some(r => r.includes('没有知识点出处')), true);
+  assert.equal(chk.reasons.some(r => r.includes('多个知识点')), true);
+  assert.equal(chk.reasons.some(r => r.includes('带小问')), true);
+  assert.equal(chk.reasons.some(r => r.includes('带图')), true);
+});
+
+test('准入刷题：知识点多半是单题组（只有一种题型）时不放行；认不出的题也计入不合格', () => {
+  const parsed = parseQuestionJSON(JSON.stringify([
+    { no: 1, type: '单选', body: ['甲'], options: ['A. 子', 'B. 丑'], answer: 'A', knowledge: '点一' },
+    { no: 2, type: '单选', body: ['乙'], options: ['A. 子', 'B. 丑'], answer: 'A', knowledge: '点二' },
+    { no: 3, type: '单选', body: ['丙'], options: ['A. 子', 'B. 丑'], answer: 'A', knowledge: '点三' },
+    { no: 4, type: '单选', body: ['丁'], options: ['A. 子', 'B. 丑'], answer: 'A', knowledge: '点四' },
+    { no: 5, type: '填空', body: ['戊____'], answer: '戊', knowledge: '点四' }
+  ]));
+  const chk = jsonStudyEligibility(parsed.items, 0);
+  assert.equal(chk.ok, false);
+  assert.equal(chk.groups, 4);
+  assert.equal(chk.crossType, 1);
+  assert.equal(chk.reasons.some(r => r.includes('知识点不成套')), true);
+  const chk2 = jsonStudyEligibility(parsed.items, 2);
+  assert.equal(chk2.ok, false);
+  assert.equal(chk2.reasons.some(r => r.includes('认不出题型')), true);
+  assert.equal(jsonStudyEligibility([], 0).ok, false);
+});
+
 test('启动迁移：带 source 的知识点不会被误标成练习组，旧练习组仍保留', () => {
   assert.equal(normalizeKpDrill({ source: '第1章', imported: true, drill: true, tags: ['导入题库', 'JSON'] }).drill, false);
   assert.equal(normalizeKpDrill({ source: '第1章', imported: true, tags: ['导入题库', 'JSON'] }).drill, false);
@@ -1839,6 +2029,44 @@ test('解析缓存：没生成过返回空，指纹对不上标成旧版本', ()
   q.answer = 'B';
   assert.equal(qaCacheOf(q).stale, true);   // 答案改了，旧解析不能再当准
   assert.equal(qaCacheOf(q).txt, '解析正文'); // 但旧文字不立刻丢
+});
+
+test('解析上下文：选项不编号、答案换成原文、第三段按题型换写法', () => {
+  // 单选：字母答案换成选项原文，选项行不带 A. B. 前缀
+  const choice = { type: 'choice', text: '规划实施评估按阶段分为？', options: ['规划实施之前的评估', '一致性评估与绩效性评估', '规划实施之后的评估'], answer: 'B' };
+  const d1 = qaQuestionDigest(choice);
+  assert.ok(d1.includes('【标注答案】一致性评估与绩效性评估'));
+  assert.ok(d1.includes('  · 规划实施之前的评估'));
+  assert.ok(!/\n\s*[A-D][.．、]\s/.test(d1));
+  assert.ok(d1.includes('3. 逐项：'));
+  assert.ok(d1.includes('1. 核对：题干、选项、答案是否自洽'));
+  // 多选：答案用「；」连原文
+  const multi = { type: 'choice', text: '多选题干', options: ['甲', '乙', '丙'], answer: 'AC', multi: true };
+  const d2 = qaQuestionDigest(multi);
+  assert.ok(d2.includes('【标注答案】甲；丙'));
+  assert.ok(!/\n\s*[A-C][.．、]\s/.test(d2));
+  // 填空：不出现「逐项」，改成「每空依据」
+  const fill = { type: 'fill_blank', text: '绿地与____用地属于绿地与开敞空间用地。', answer: '广场' };
+  const d3 = qaQuestionDigest(fill);
+  assert.ok(d3.includes('3. 每空依据：'));
+  assert.ok(!d3.includes('逐项'));
+  assert.ok(d3.includes('1. 核对：题干与标注答案是否自洽'));
+  // 简答/主观：改成「得分点」
+  const short = { type: 'short_answer', text: '简述三级三类规划体系。', answer: '（1）……（2）……' };
+  const d4 = qaQuestionDigest(short);
+  assert.ok(d4.includes('3. 得分点：'));
+  assert.ok(!d4.includes('逐项'));
+  // 共用选项：小题的字母答案落回选项原文
+  const shared = { type: 'choice', text: '共用题干', options: ['甲', '乙', '丙'], answer: '(1)A', subs: [{ subNo: '(1)', text: '小题一', answer: 'A' }] };
+  const d5 = qaQuestionDigest(shared);
+  assert.ok(d5.includes('小题一　标注答案：甲'));
+  assert.ok(!/\n\s*[A-C][.．、]\s/.test(d5));
+  // 完型：每空列出自己的选项原文和标注答案原文
+  const cloze = { type: 'choice', text: '短文①____②____', options: [], answer: '(1)B', subs: [{ subNo: '(1)', text: '', options: ['甲', '乙'], answer: 'B' }] };
+  const d6 = qaQuestionDigest(cloze);
+  assert.ok(d6.includes('    · 乙'));
+  assert.ok(d6.includes('    标注答案：乙'));
+  assert.ok(d6.includes('3. 逐项：'));
 });
 
 test('追问记录：只留最近 40 条，老的自动丢，不撑爆本地存储', () => {
@@ -2413,6 +2641,208 @@ test('题干开头的题型标注只在展示时剥离，材料等前缀保留',
 test('单选题和单选题型口径统一，不再显示成“选择题”', () => {
   assert.equal(questionTypeLabel('choice', { options: ['甲', '乙'], answer: '甲' }), '单选题');
   assert.equal(questionTypeLabel('choice', { judge: true, options: ['正确', '错误'], answer: '正确' }), '判断题');
+});
+
+console.log('\n[26] 顶栏进度区只在刷题页显示');
+test('顶栏进度：非刷题页隐藏、分母为 0 隐藏、单批次不重复、多批次给总进度', () => {
+  const mkKp = (id, level, batch, extra) => Object.assign({ id, currentLevel: level, batch: batch || 1, hidden: false, drill: false, questions: { choice: [{ id: id + 'q', text: '题', options: ['甲', '乙'], answer: '甲' }], fill_blank: [], short_answer: [] } }, extra || {});
+  const p = { activeBatch: 1, lastActiveAt: undefined, kps: [mkKp('a', 'mastered'), mkKp('b', 'choice')] };
+  // 刷题页 + 有知识点：显示，单批次只有进度条一个 x/y，不再重复「总进度」
+  const m1 = topBarProgressModel(p, 'study');
+  assert.equal(m1.show, true);
+  assert.equal(m1.text, '1/2');
+  assert.equal(m1.fillPct, 50);
+  assert.equal(m1.subText, '');
+  // 练习 / 题库 / 设置页：隐藏
+  assert.equal(topBarProgressModel(p, 'drill').show, false);
+  assert.equal(topBarProgressModel(p, 'bank').show, false);
+  assert.equal(topBarProgressModel(p, 'settings').show, false);
+  // 只有练习组的项目：分母为 0，刷题页也不显示 0/0
+  const pDrill = { activeBatch: 1, kps: [mkKp('d1', 'choice', 1, { drill: true })] };
+  assert.equal(topBarProgressModel(pDrill, 'study').show, false);
+  // 只有待补答案挂起的知识点：同样隐藏
+  const pPending = { activeBatch: 1, kps: [{ id: 'x', currentLevel: 'choice', hidden: false, drill: false, questions: { choice: [], fill_blank: [], short_answer: [] } }] };
+  assert.equal(topBarProgressModel(pPending, 'study').show, false);
+  // 练习组、隐藏的不进分子分母
+  const pMix = { activeBatch: 1, kps: [mkKp('a', 'mastered'), mkKp('b', 'choice'), mkKp('d1', 'mastered', 1, { drill: true }), mkKp('h1', 'mastered', 1, { hidden: true })] };
+  const m2 = topBarProgressModel(pMix, 'study');
+  assert.equal(m2.text, '1/2');
+  // 多批次：进度条是当前批次，下面补全项目总进度
+  const pMulti = { activeBatch: 1, kps: [mkKp('a', 'mastered', 1), mkKp('b', 'mastered', 2), mkKp('c', 'choice', 2)] };
+  const m3 = topBarProgressModel(pMulti, 'study');
+  assert.equal(m3.show, true);
+  assert.equal(m3.text, '第1/2批 1/1');
+  assert.equal(m3.subText, '总进度 2/3');
+  // 多批次带上次日期
+  pMulti.lastActiveAt = new Date(2026, 11, 23, 10, 0, 0).getTime();
+  assert.equal(topBarProgressModel(pMulti, 'study').subText, '总进度 2/3 · 上次 12月23日');
+});
+
+console.log('\n[27] 随机卷多草稿 + 退出暂停计时');
+test('随机卷草稿：旧版单份 paperDraft 自动搬进列表，重复调用不重复搬', () => {
+  const p = { paperDraft: { id: 'old1', items: [{ qid: 'q1' }], title: '旧草稿', updatedAt: 100 } };
+  const list = paperDraftsOf(p);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].id, 'old1');
+  assert.equal(p.paperDraft, undefined);
+  assert.equal(paperDraftsOf(p).length, 1);
+  assert.equal(paperDraftsOf(p)[0].id, 'old1');
+  // 空 items 的旧草稿直接丢弃
+  const p2 = { paperDraft: { id: 'empty', items: [] } };
+  assert.equal(paperDraftsOf(p2).length, 0);
+  assert.equal(p2.paperDraft, undefined);
+});
+test('卷面用时只累计在卷面上的时间：退出暂停，恢复续加，交卷只用累计值', () => {
+  const st = { startedAt: 1000, elapsedMs: 5000, submitted: false };
+  assert.equal(examElapsedMs(st, 4000), 8000);    // 累计 5s + 本段 3s
+  st.submitted = true;
+  assert.equal(examElapsedMs(st, 99999), 5000);   // 交卷后不再加
+  assert.equal(examElapsedMs(null), 0);
+  // 草稿保存累计用时；恢复时把起点更新到此刻，离开的那段时间不算
+  const d = paperDraftFromState({
+    paper: { id: 'p1', at: 100, title: '测试卷', cfg: { title: '测试卷' } },
+    list: [{ q: { id: 'q1' }, kpId: 'k1', type: 'choice', view: { _optOrder: [1, 0] } }],
+    idx: 0, answers: { q1: { picked: ['B'] } }, limitMs: 1800000, elapsedMs: 60000, startedAt: 1000, submitted: false
+  }, 4000);
+  assert.equal(d.elapsedMs, 63000);
+  assert.equal(d.updatedAt, 4000);
+  assert.equal(d.id, 'p1');
+  assert.deepEqual(d.items[0].optOrder, [1, 0]);
+  assert.equal(d.answers.q1.picked[0], 'B');
+});
+test('放弃草稿按 id 只删对应那一份，其余草稿保留', () => {
+  const p = { paperDrafts: [{ id: 'a', items: [{ qid: 'q1' }] }, { id: 'b', items: [{ qid: 'q2' }] }] };
+  assert.equal(paperRemoveDraft(p, 'a'), true);
+  assert.equal(paperDraftsOf(p).length, 1);
+  assert.equal(p.paperDrafts[0].id, 'b');
+  assert.equal(paperRemoveDraft(p, 'nope'), false);
+  assert.equal(p.paperDrafts.length, 1);
+});
+test('草稿用时文案：不限时给已用时，限时再给剩余', () => {
+  assert.equal(paperDraftTimeText({ elapsedMs: 125000 }), '已用时 02:05');
+  assert.equal(paperDraftTimeText({ elapsedMs: 125000, limitMs: 1800000 }), '已用时 02:05 · 剩余 27:55');
+  assert.equal(paperDraftTimeText({ elapsedMs: 5000, limitMs: 3000 }), '已用时 00:05 · 剩余 00:00');
+});
+
+console.log('\n[28] 练习组收藏夹 + 收藏夹作为组卷范围');
+test('收藏夹：默认名、重名自动加后缀、改名、删夹', () => {
+  const p = {};
+  const a = favCreateFolder(p, '');
+  assert.equal(a.name, '我的收藏');
+  const b = favCreateFolder(p, '人名');
+  const c = favCreateFolder(p, '人名');
+  assert.equal(c.name, '人名 (2)');
+  assert.equal(favRenameFolder(p, b.id, '人名'), true);
+  assert.equal(favFolders(p).find(x => x.id === b.id).name, '人名');
+  assert.equal(favRenameFolder(p, c.id, '人名'), true);
+  assert.equal(favFolders(p).find(x => x.id === c.id).name, '人名 (2)');
+  assert.equal(favRemoveFolder(p, a.id), true);
+  assert.equal(favFolders(p).length, 2);
+});
+test('收藏夹：一题多夹、同夹去重、移出、统计口径与练习组一致', () => {
+  const kp = { id: 'g1', drill: true, content: '规划史', questions: {
+    choice: [
+      { id: 'q1', text: '题1', options: ['甲', '乙'], answer: '甲', tries: 2, lastWrong: false, lastPartial: false },
+      { id: 'q2', text: '题2', options: ['甲', '乙'], answer: '甲', tries: 0 }
+    ], fill_blank: [], short_answer: [] } };
+  const p = { kps: [kp] };
+  const f1 = favCreateFolder(p, '人名');
+  const f2 = favCreateFolder(p, '重点');
+  assert.equal(favSetItem(p, f1.id, 'g1', 'q1', true), true);
+  assert.equal(favSetItem(p, f1.id, 'g1', 'q1', true), false);
+  assert.equal(favSetItem(p, f1.id, 'g1', 'q2', true), true);
+  assert.equal(favSetItem(p, f2.id, 'g1', 'q1', true), true);
+  assert.equal(favIsQuestion(p, 'g1', 'q1'), true);
+  assert.equal(favQuestionFolders(p, 'g1', 'q1').length, 2);
+  assert.equal(favSetItem(p, f1.id, 'g1', 'q1', false), true);
+  assert.equal(favHasItem(f1, 'g1', 'q1'), false);
+  const s2 = favFolderStats(p, f2);
+  assert.equal(s2.total, 1); assert.equal(s2.seen, 1); assert.equal(s2.mastered, 1);
+  assert.equal(favFolderProgressText(p, f2), '已作答 1/1（完成首轮） · 已掌握 1/1（全对达标）');
+});
+test('收藏夹：找不到的题自动跳过、删组清引用', () => {
+  const p = { kps: [{ id: 'g1', content: '组', questions: { choice: [{ id: 'q1', text: '题', options: ['甲', '乙'], answer: '甲' }], fill_blank: [], short_answer: [] } }],
+    favoriteFolders: [{ id: 'f1', name: '人名', items: [{ kpId: 'g1', qId: 'q1' }, { kpId: 'gone', qId: 'qx' }, { kpId: 'g1', qId: 'q-gone' }, { kpId: 'g1', qId: 'q1' }] }] };
+  const f = p.favoriteFolders[0];
+  const items = favResolveItems(p, f);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].q.id, 'q1');
+  assert.equal(favFolderStats(p, f).total, 1);
+  assert.equal(favRemoveKpRefs(p, 'g1'), 3);
+  assert.equal(f.items.length, 1);
+  assert.equal(f.items[0].kpId, 'gone');
+});
+test('合并导入：收藏夹按夹名并入，题引用经映射接到新 id，不重复加', () => {
+  const target = { kps: [{ id: 'T1', content: '组', questions: { choice: [{ id: 'tq1', text: '题1', options: ['甲', '乙'], answer: '甲' }], fill_blank: [], short_answer: [] } }] };
+  const src = { favoriteFolders: [{ id: 'sf', name: '人名', items: [{ kpId: 'S1', qId: 'sq1' }, { kpId: 'S1', qId: 'missing' }] }] };
+  const refMap = { 'S1|sq1': { kpId: 'T1', qId: 'tq1' } };
+  assert.equal(favMergeFromProject(target, src, refMap), 1);
+  const f = favFolders(target).find(x => x.name === '人名');
+  assert.ok(f);
+  assert.equal(f.items.length, 1);
+  assert.equal(f.items[0].kpId + '|' + f.items[0].qId, 'T1|tq1');
+  assert.equal(favMergeFromProject(target, src, refMap), 0);
+  assert.equal(f.items.length, 1);
+});
+test('组卷范围：收藏夹列为可选范围，和原练习组同时勾时按题去重', () => {
+  const q1 = { id: 'q1', type: 'choice', options: ['甲', '乙'], answer: '甲', tries: 0 };
+  const q2 = { id: 'q2', type: 'choice', options: ['甲', '乙'], answer: '甲', tries: 0 };
+  const kp = { id: 'g1', drill: true, content: '组', questions: { choice: [q1, q2], fill_blank: [], short_answer: [] } };
+  const p = { kps: [kp], favoriteFolders: [{ id: 'f1', name: '人名', items: [{ kpId: 'g1', qId: 'q1' }] }] };
+  const scopes = paperScopesOf(p);
+  assert.equal(scopes.length, 2);
+  assert.equal(scopes[1].key, 'fav:f1');
+  assert.equal(scopes[1].kind, 'fav');
+  assert.equal(scopes[1].total, 1);
+  const def = paperDefaultSel(scopes);
+  assert.equal(def.has('g1'), true);
+  assert.equal(def.has('fav:f1'), false);
+  const favOnly = paperPoolOf(p, ['fav:f1']);
+  assert.equal(favOnly.length, 1);
+  assert.equal(favOnly[0].q.id, 'q1');
+  assert.equal(favOnly[0].kpId, 'g1');
+  const all = paperPoolOf(p, ['g1', 'fav:f1']);
+  assert.equal(all.length, 2);
+});
+test('练习存档：收藏夹一轮跨组合并能恢复，旧练习组存档格式仍兼容', () => {
+  const q1 = { id: 'q1', text: '题1', options: ['甲', '乙'], answer: '甲' };
+  const q2 = { id: 'q2', text: '题2', options: ['甲', '乙'], answer: '甲' };
+  const k1 = { id: 'g1', content: '组1', questions: { choice: [q1], fill_blank: [], short_answer: [] } };
+  const k2 = { id: 'g2', content: '组2', questions: { choice: [q2], fill_blank: [], short_answer: [] } };
+  const folder = { id: 'f1', name: '人名', items: [{ kpId: 'g1', qId: 'q1' }, { kpId: 'g2', qId: 'q2' }] };
+  const list = [{ type: 'choice', q: q1, kpId: 'g1', orig: 0 }, { type: 'choice', q: q2, kpId: 'g2', orig: 1 }];
+  const snap = drillSessionSnapshot({ folderId: 'f1', mode: 'seq', list, idx: 0, answered: true, covered: [0], wrongIds: [], partialIds: [], baseCount: 2, retries: 0 });
+  assert.equal(snap.folderId, 'f1');
+  assert.equal(snap.kpId, null);
+  assert.equal(snap.ids[1].kpId, 'g2');
+  assert.equal(drillFolderSnapMatches(snap, folder), true);
+  assert.equal(drillFolderSnapMatches(snap, { id: 'f1', items: [{ kpId: 'g1', qId: 'q1' }] }), false);
+  const pSame = { kps: [k1, k2], favoriteFolders: [folder] };
+  assert.equal(drillFolderSnapMatches(snap, folder, pSame), true);
+  // 夹里加了一道能练的新题：旧存档作废（反向也要比对）
+  const q3 = { id: 'q3', text: '题3', options: ['甲', '乙'], answer: '甲' };
+  const k1Plus = { id: 'g1', content: '组1', questions: { choice: [q1, q3], fill_blank: [], short_answer: [] } };
+  const folderPlus = { id: 'f1', name: '人名', items: [{ kpId: 'g1', qId: 'q1' }, { kpId: 'g2', qId: 'q2' }, { kpId: 'g1', qId: 'q3' }] };
+  assert.equal(drillFolderSnapMatches(snap, folderPlus, { kps: [k1Plus, k2], favoriteFolders: [folderPlus] }), false);
+  // 夹里加的是一道待补答案的题：不参与练习，旧存档仍可用
+  const k1Pend = { id: 'g1', content: '组1', questions: { choice: [q1, Object.assign({}, q3, { needsAnswer: true })], fill_blank: [], short_answer: [] } };
+  assert.equal(drillFolderSnapMatches(snap, folderPlus, { kps: [k1Pend, k2], favoriteFolders: [folderPlus] }), true);
+  // 旧存档里重做项的 kpId 可能是 null：按题 id 仍能对上夹内题并恢复出原组
+  const legacy = Object.assign({}, snap, { ids: [snap.ids[0], snap.ids[1], { id: 'q1', kpId: null, type: 'choice', retry: true, orig: 0 }] });
+  assert.equal(drillFolderSnapMatches(legacy, folder), true);
+  const legacyBack = drillSessionRestore(legacy, null, [k1, k2]);
+  assert.ok(legacyBack);
+  assert.equal(legacyBack.list[2].kpId, 'g1');
+  const back = drillSessionRestore(snap, null, [k1, k2]);
+  assert.ok(back);
+  assert.equal(back.folderId, 'f1');
+  assert.equal(back.kpId, null);
+  assert.equal(back.idx, 1);
+  assert.equal(back.list[1].q.id, 'q2');
+  assert.equal(back.list[1].kpId, 'g2');
+  const gsnap = drillSessionSnapshot({ kpId: 'g1', mode: 'seq', list: [{ type: 'choice', q: q1, orig: 0 }], idx: 0, answered: false, wrongIds: [], partialIds: [], baseCount: 1, retries: 0 });
+  assert.equal(gsnap.folderId, null);
+  assert.equal(drillSessionRestore(gsnap, k1).kpId, 'g1');
 });
 
 console.log(`\n${passed} 项通过${process.exitCode ? '，存在失败' : '，全部通过'}\n`);

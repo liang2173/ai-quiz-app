@@ -1432,7 +1432,7 @@ function renderExtractItem(it, idx) {
           ${optHtml}
           ${subHtml}
           ${ansHtml}
-          <input type="text" value="${escapeHtml(it.section)}" data-id="${it.id}" data-field="section" oninput="exEdit(this)" placeholder="所属章节（可空，同章节的题会归到一个知识点）">
+          <input type="text" value="${escapeHtml(it.section)}" data-id="${it.id}" data-field="section" oninput="exEdit(this)" placeholder="所属章节（可空，同章节的题会归到一个练习组）">
         </div>
       </div>
       <div class="ex-issues" id="ex-issues-${it.id}">${exIssuesHtml(it)}</div>

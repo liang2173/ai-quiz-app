@@ -9,7 +9,7 @@ let drillState = null;   // { kpId, list:[{type,q}], idx, mode, wrongIds:[], ans
 function drillAllQuestions(kp) {
   const out = [];
   ['choice', 'fill_blank', 'short_answer'].forEach(t => {
-    (kp.questions[t] || []).forEach(q => out.push({ type: t, q }));
+    (kp.questions[t] || []).forEach(q => out.push({ type: t, q, kpId: kp.id }));
   });
   out.sort((a, b) => {
     const oa = (a.q.order === undefined ? 9999 : a.q.order);
@@ -40,11 +40,19 @@ function drillGroupStats(kp) {
   return { total: all.length, pending, wrong, partial, tried: seen, seen, mastered, untried, rounds: kp.drillRounds || 0 };
 }
 
+// 练习组整体进度文案：列表里和做题时的题头共用，口径一致
+function drillGroupProgressText(kp) {
+  const s = drillGroupStats(kp);
+  const answerableTotal = Math.max(0, s.total - s.pending);
+  return `已作答 ${s.seen}/${answerableTotal}（完成首轮） · 已掌握 ${s.mastered}/${answerableTotal}（全对达标）`;
+}
+
 // ── 列表 ──
 function renderDrillList() {
   const box = document.getElementById('drillList');
   if (!box) return;
   renderPaperHist();
+  if (typeof renderFavList === 'function') renderFavList();
   const groups = drillGroups();
   if (groups.length === 0) {
     box.innerHTML = `<p style="text-align:center;color:var(--text-muted);padding:24px;">还没有练习组。<br>到「题库」页用「📥 导入已有题目」导入后，这里就会出现。</p>`;
@@ -120,6 +128,12 @@ function drillSessionKey(kpId, mode) {
   return String(kpId) + '|' + (mode || 'seq');
 }
 
+// 一轮练习的来源：练习组用 kpId；收藏夹用 'fav:夹id'，避免和 kpId 撞键
+function drillSessionSource(st) {
+  if (!st) return '';
+  return st.folderId ? ('fav:' + st.folderId) : st.kpId;
+}
+
 function drillSavedSession(kpId, mode) {
   return drillSessionMap()[drillSessionKey(kpId, mode)] || null;
 }
@@ -128,9 +142,10 @@ function drillSavedSession(kpId, mode) {
 function drillSessionSnapshot(st) {
   if (!st || !Array.isArray(st.list) || !st.list.length) return null;
   return {
-    kpId: st.kpId,
+    kpId: st.kpId || null,
+    folderId: st.folderId || null,
     mode: st.mode || 'seq',
-    ids: st.list.map(x => ({ id: x.q && x.q.id, type: x.type, retry: !!x.retry, orig: x.orig })),
+    ids: st.list.map(x => ({ id: x.q && x.q.id, kpId: (x && x.kpId) || st.kpId || null, type: x.type, retry: !!x.retry, orig: x.orig })),
     idx: st.idx || 0,
     answered: !!st.answered,
     covered: (st.covered || []).slice(),
@@ -158,24 +173,45 @@ function drillSnapProgress(snap) {
 }
 
 // 存档 → 可继续的练习状态；题目对不上（重新导入过、题被删）就返回 null
-function drillSessionRestore(snap, kp) {
-  if (!snap || !kp || !Array.isArray(snap.ids) || !snap.ids.length) return null;
-  const byId = new Map();
-  ['choice', 'fill_blank', 'short_answer'].forEach(t => {
-    (kp.questions[t] || []).forEach(q => { if (q && q.id) byId.set(q.id, { type: t, q }); });
+// 练习组：传 kp（老格式也兼容）；收藏夹：传 snap.folderId + 项目全部 kps（kpList）
+function drillSessionRestore(snap, kp, kpList) {
+  if (!snap || !Array.isArray(snap.ids) || !snap.ids.length) return null;
+  const isFolder = !!snap.folderId;
+  const pool = isFolder ? (Array.isArray(kpList) ? kpList : []) : (kp ? [kp] : []);
+  if (!pool.length) return null;
+  const byKey = new Map();
+  const byQid = new Map();
+  pool.forEach(k => {
+    if (!k || !k.questions) return;
+    ['choice', 'fill_blank', 'short_answer'].forEach(t => {
+      (k.questions[t] || []).forEach(q => {
+        if (!q || !q.id) return;
+        const hit = { kpId: k.id, type: t, q };
+        byKey.set(k.id + '|' + q.id, hit);
+        if (!byQid.has(q.id)) byQid.set(q.id, hit);
+      });
+    });
   });
   const list = [];
   for (let i = 0; i < snap.ids.length; i++) {
     const it = snap.ids[i] || {};
-    const hit = byId.get(it.id);
+    let hit = null;
+    if (isFolder) {
+      const kpId = it.kpId || snap.kpId || '';
+      hit = kpId ? byKey.get(kpId + '|' + it.id) : null;
+      if (!hit) hit = byQid.get(it.id) || null;
+    } else {
+      hit = byKey.get(kp.id + '|' + it.id) || null;
+    }
     if (!hit) return null;
-    list.push({ type: hit.type, q: hit.q, retry: !!it.retry, orig: typeof it.orig === 'number' ? it.orig : i });
+    list.push({ type: hit.type, q: hit.q, kpId: hit.kpId, retry: !!it.retry, orig: typeof it.orig === 'number' ? it.orig : i });
   }
   const last = list.length - 1;
   const rawIdx = Math.max(0, Math.min(Number(snap.idx) || 0, last));
   const startIdx = snap.answered ? Math.min(rawIdx + 1, last) : rawIdx;
   return {
-    kpId: kp.id,
+    kpId: isFolder ? null : kp.id,
+    folderId: isFolder ? snap.folderId : null,
     mode: snap.mode || 'seq',
     list,
     idx: startIdx,
@@ -195,7 +231,7 @@ function drillSaveProgress(persist) {
   if (!st) return;
   const snap = drillSessionSnapshot(st);
   if (!snap) return;
-  drillSessionMap()[drillSessionKey(st.kpId, st.mode)] = snap;
+  drillSessionMap()[drillSessionKey(drillSessionSource(st), st.mode)] = snap;
   if (persist !== false) saveData(data);
 }
 
@@ -212,8 +248,8 @@ function drillHasProgress(st) {
   return st.idx > 0 || !!st.answered || (st.wrongIds || []).length > 0 || (st.partialIds || []).length > 0;
 }
 
-function startDrill(kpId, mode, opts) {
-  // 从模拟作业切回练习：先把卷面收掉
+// 从模拟作业/试卷切回练习：先把卷面收掉
+function closeExamForDrill() {
   if (examState) {
     if (examState.timer) clearInterval(examState.timer);
     examState = null;
@@ -222,6 +258,10 @@ function startDrill(kpId, mode, opts) {
     if (ec) ec.style.display = 'none';
     if (er) er.style.display = 'none';
   }
+}
+
+function startDrill(kpId, mode, opts) {
+  closeExamForDrill();
   const kp = proj().kps.find(k => k.id === kpId);
   if (!kp) return;
   const m = mode || 'seq';
@@ -259,12 +299,93 @@ function startDrill(kpId, mode, opts) {
   renderDrillQuestion();
 }
 
+// 收藏夹里能练的题：解析引用、去掉待补答案的题；每题带着自己原来的练习组 id（图片回退、存档要用）
+function drillFolderList(folderId) {
+  const p = proj();
+  const folder = favFolders(p).find(f => f.id === folderId);
+  if (!folder) return null;
+  return favResolveItems(p, folder)
+    .filter(it => it.q && !it.q.needsAnswer)
+    .map(it => ({ type: it.type, q: it.q, kpId: it.kpId }));
+}
+
+// 存档里的题目是否和这个夹当前能练的题完全一致（夹内增删过题就作废旧存档）
+function drillFolderSnapMatches(snap, folder, p) {
+  if (!snap || !folder || !Array.isArray(folder.items) || !Array.isArray(snap.ids)) return false;
+  // 有项目数据时按「夹里能练的题」全集比对：加了新题也算夹内容变了
+  if (p && typeof favResolveItems === 'function') {
+    const cur = favResolveItems(p, folder).filter(x => x.q && !x.q.needsAnswer);
+    const curKeys = new Set(cur.map(x => x.kpId + '|' + x.q.id));
+    const curByQ = new Map();
+    cur.forEach(x => { if (!curByQ.has(x.q.id)) curByQ.set(x.q.id, x.kpId + '|' + x.q.id); });
+    const snapKeys = new Set();
+    for (let i = 0; i < snap.ids.length; i++) {
+      const it = snap.ids[i] || {};
+      const kpId = it.kpId || snap.kpId || '';
+      const k = kpId ? (kpId + '|' + it.id) : (curByQ.get(it.id) || '');
+      if (!k || !curKeys.has(k)) return false;
+      snapKeys.add(k);
+    }
+    return snapKeys.size === curKeys.size;
+  }
+  const cur = new Set(folder.items.map(it => (it && it.kpId) + '|' + (it && it.qId)));
+  const curQ = new Set(folder.items.map(it => it && it.qId));
+  return snap.ids.every(it => {
+    const kpId = it.kpId || snap.kpId || '';
+    if (kpId) return cur.has(kpId + '|' + it.id);
+    return curQ.has(it.id);
+  });
+}
+
+// 收藏夹练习：和练习组同一套引擎，只是来源换成夹、题目跨组
+function startFolderDrill(folderId, mode, opts) {
+  closeExamForDrill();
+  const p = proj();
+  const folder = favFolders(p).find(f => f.id === folderId);
+  if (!folder) return;
+  const m = mode || 'seq';
+  const fresh = !!(opts && opts.fresh);
+  const srcKey = 'fav:' + folderId;
+  if (fresh) drillDropProgress(srcKey, m);
+
+  if (!fresh) {
+    const snap = drillSavedSession(srcKey, m);
+    if (snap) {
+      if (drillFolderSnapMatches(snap, folder, p)) {
+        const resumed = drillSessionRestore(snap, null, p.kps || []);
+        if (resumed) {
+          drillState = resumed;
+          showDrillCard();
+          renderDrillQuestion();
+          return;
+        }
+      }
+      drillDropProgress(srcKey, m);
+    }
+  }
+
+  let list = drillFolderList(folderId) || [];
+  if (m === 'wrong') list = list.filter(x => x.q.lastWrong);
+  if (m === 'weak') list = list.filter(x => x.q.lastWrong || x.q.lastPartial);
+  if (list.length === 0) {
+    toast(m === 'wrong' ? '这个收藏夹里没有错题' : m === 'weak' ? '这个收藏夹里没有没全对的题' : '这个收藏夹里还没有能练的题', 'error');
+    return;
+  }
+  if (m === 'random') shuffle(list);
+  else if (m === 'seq') list = drillSortByTier(list);
+  list.forEach((x, i) => { x.orig = i; });
+  drillState = { folderId, list, idx: 0, mode: m, wrongIds: [], partialIds: [], answered: false, baseCount: list.length, retries: 0, covered: [] };
+  showDrillCard();
+  renderDrillQuestion();
+}
+
 // 清掉这次进度，从第 1 题重来
 function drillRestart() {
   const st = drillState;
   if (!st) return;
-  drillDropProgress(st.kpId, st.mode);
-  startDrill(st.kpId, st.mode, { fresh: true });
+  drillDropProgress(drillSessionSource(st), st.mode);
+  if (st.folderId) startFolderDrill(st.folderId, st.mode, { fresh: true });
+  else startDrill(st.kpId, st.mode, { fresh: true });
 }
 
 function exitDrill() {
@@ -294,6 +415,35 @@ function drillKp() {
   return drillState ? proj().kps.find(k => k.id === drillState.kpId) : null;
 }
 
+function drillFolder() {
+  if (!drillState || !drillState.folderId) return null;
+  return (proj().favoriteFolders || []).find(f => f.id === drillState.folderId) || null;
+}
+
+// 当前这一轮的来源还在不在（练习组或收藏夹）
+function drillSourceOk() {
+  if (!drillState) return false;
+  return drillState.folderId ? !!drillFolder() : !!drillKp();
+}
+
+// 当前题目自己所属的练习组（跨组收藏夹里，图片回退等要用原组，不能用虚拟组）
+function drillItemKp(cur, fallback) {
+  if (cur && cur.kpId) {
+    const hit = (proj().kps || []).find(k => k.id === cur.kpId);
+    if (hit) return hit;
+  }
+  return fallback || null;
+}
+
+// 当前练的这一轮有没有用到被删掉的练习组
+function drillActiveUsesKp(kpId) {
+  const st = drillState;
+  if (!st) return false;
+  if (st.kpId === kpId) return true;
+  if (st.folderId) return (st.list || []).some(x => x && x.kpId === kpId);
+  return false;
+}
+
 // 练习也防「记位置」：每道题第一次出现时把选项重排一份视图，
 // 渲染、判分、显示答案都用视图，熟练度仍记在原题上（题库本身一个字都不改）。
 // 视图挂在列表项上：同一题在这一轮里顺序固定，重做那一遍才换新顺序。
@@ -307,9 +457,11 @@ function drillViewOf(cur) {
 function renderDrillQuestion() {
   const st = drillState;
   const kp = drillKp();
-  if (!st || !kp) { exitDrill(); return; }
+  const folder = drillFolder();
+  if (!st || (!kp && !folder)) { exitDrill(); return; }
   const cur = st.list[st.idx];
   const q = cur.q;
+  const qKp = drillItemKp(cur, kp);
   const view = drillViewOf(cur);
   const total = st.baseCount || st.list.length;
   const done = (st.covered || []).length;
@@ -317,20 +469,30 @@ function renderDrillQuestion() {
   const origNo = (typeof cur.orig === 'number' ? cur.orig : st.idx) + 1;
   const posText = cur.retry ? `↻ 重做 · 原第 ${origNo} 题` : `第 ${origNo} 题`;
   const modeText = st.mode === 'wrong' ? ' · 只练错题' : st.mode === 'random' ? ' · 乱序' : st.mode === 'weak' ? ' · 只练没全对的' : '';
+  const srcTitle = folder ? ('📁 ' + (folder.name || '收藏夹')) : (kp.content || '练习组');
+  const favBtn = (qKp && q.id && typeof favDrillButtonHtml === 'function') ? favDrillButtonHtml(qKp.id, q.id) : '';
+  const progLabel = folder
+    ? `夹内进度：${favFolderProgressText(proj(), folder)}`
+    : `本组进度：${drillGroupProgressText(kp)}`;
+  const progTitle = folder
+    ? '这个收藏夹的整体进度（跨轮累计）：已作答＝做过至少一遍，已掌握＝最近一次全对'
+    : '本组整体进度（跨轮累计）：已作答＝做过至少一遍，已掌握＝最近一次全对';
 
   document.getElementById('drillHead').innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
       <div style="font-size:.82rem;color:var(--text-secondary);">
-        <strong>${escapeHtml(kp.content || '练习组')}</strong>
+        <strong>${escapeHtml(srcTitle)}</strong>
         · <span class="${cur.retry ? 'drill-pos-retry' : ''}">${posText}</span>
         · <span id="drillProgText">本轮进度 ${done}/${total}</span>${modeText}
       </div>
-      <div style="display:flex;gap:6px;flex-shrink:0;">
+      <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;">
+        ${favBtn}
         <button class="btn btn-sm btn-ghost" onclick="drillRestart()" title="清掉这次进度，从第 1 题重新开始">↺ 从头</button>
         <button class="btn btn-sm btn-ghost" onclick="exitDrill()">退出练习</button>
       </div>
     </div>
     <div class="progress-bar drill-bar" id="drillProgBar" title="本轮已过 ${done} 题，共 ${total} 题（答错的题会隔几道插回来重做，不重复占名额）"><div class="progress-fill" id="drillProgFill" style="width:${pct}%"></div></div>
+    <div style="font-size:.78rem;color:var(--text-secondary);margin-top:6px;" id="drillGroupProg" title="${progTitle}">${escapeHtml(progLabel)}</div>
     ${st.resumed ? `<div style="font-size:.78rem;color:var(--text-muted);margin-top:6px;">⏸ 接着上次的进度往下练（上次停在第 ${st.resumeAt} 题）</div>` : ''}`;
 
   const fb = document.getElementById('drillFeedback');
@@ -341,7 +503,7 @@ function renderDrillQuestion() {
 
   // 题目主体与模拟作业共用同一套渲染（16-exam.js 的 questionBodyHtml），只是处理函数前缀不同
   if (q.type === 'choice' && (isSharedGroup(q) || isClozeGroup(q))) q._drillSharedPicked = new Array(q.subs.length).fill(-1);
-  document.getElementById('drillBody').innerHTML = questionBodyHtml(view, { ns: 'drill', kp });
+  document.getElementById('drillBody').innerHTML = questionBodyHtml(view, { ns: 'drill', kp: qKp || kp });
   st.answered = false;
 
   const firstInput = document.querySelector('#drillBody input, #drillBody textarea');
@@ -365,6 +527,12 @@ function updateDrillProgressUi() {
   if (fill) fill.style.width = (total ? Math.round(done / total * 100) : 0) + '%';
   const bar = document.getElementById('drillProgBar');
   if (bar) bar.title = `本轮已过 ${done} 题，共 ${total} 题（答错的题会隔几道插回来重做，不重复占名额）`;
+  // 本组/夹内整体进度跟着更新：答对/答错/自评之后都会走到这里
+  const gp = document.getElementById('drillGroupProg');
+  const kp = drillKp();
+  const folder = drillFolder();
+  if (gp && kp) gp.textContent = '本组进度：' + drillGroupProgressText(kp);
+  else if (gp && folder) gp.textContent = '夹内进度：' + favFolderProgressText(proj(), folder);
 }
 
 // ── 作答 ──
@@ -391,7 +559,7 @@ function drillRecord(q, isCorrect, tier) {
     if (t === 'partial' && !st.partialIds.includes(q.id)) st.partialIds.push(q.id);
     // 答错的题：隔几道再插回来重做（不是攒到最后统一做；同一题本轮只插一次）
     if (t === 'wrong' && cur && !cur.retry && !st.list.some(x => x.q === q && x.retry)) {
-      st.list.splice(drillRetryPos(st.idx, st.list.length), 0, { type: cur.type, q, retry: true, orig: cur.orig });
+      st.list.splice(drillRetryPos(st.idx, st.list.length), 0, { type: cur.type, q, kpId: cur.kpId, retry: true, orig: cur.orig });
       st.retries = (st.retries || 0) + 1;
     }
   }
@@ -474,10 +642,11 @@ function drillSubmit(isForgot) {
   if (!st || st.answered) return;
   const cur = st.list[st.idx];
   const q = cur.q;
+  const view = drillViewOf(cur);   // 渲染时用的是重排后的 view，判分分支要和它一致
   // 共用选项题、题组式完型填空、多选题：走勾选判分
   if (q.type === 'choice' && isSharedGroup(q)) { drillSubmitShared(isForgot); return; }
   if (q.type === 'choice' && isClozeGroup(q)) { drillSubmitCloze(isForgot); return; }
-  if (q.type === 'choice' && isMultiQuestion(q)) { drillSubmitMulti(isForgot); return; }
+  if (q.type === 'choice' && isMultiQuestion(view)) { drillSubmitMulti(isForgot); return; }
   let isCorrect = false;
   let answerText = '';
 
@@ -694,7 +863,7 @@ function drillSelfAssess(ok) {
   if (ok) {
     // 答对强化：只在第一次出现时插一次，强化那遍不再插，避免无限循环
     if (!cur.retry && !st.list.some(x => x.q === q && x.retry)) {
-      st.list.splice(drillRetryPos(st.idx, st.list.length), 0, { type: cur.type, q, retry: true, orig: cur.orig });
+      st.list.splice(drillRetryPos(st.idx, st.list.length), 0, { type: cur.type, q, kpId: cur.kpId, retry: true, orig: cur.orig });
       reinforced = true;
     }
   }
@@ -727,26 +896,49 @@ function drillNext() {
 function drillFinishRound() {
   const st = drillState;
   const kp = drillKp();
-  if (!st || !kp) { exitDrill(); return; }
+  const folder = drillFolder();
+  if (!st || (!kp && !folder)) { exitDrill(); return; }
   st.finished = true;
-  drillDropProgress(kp.id, st.mode);   // 这一轮练完了，不留"接着练"的档
-  kp.drillRounds = (kp.drillRounds || 0) + 1;
+  drillDropProgress(drillSessionSource(st), st.mode);   // 这一轮练完了，不留"接着练"的档
+  if (kp) kp.drillRounds = (kp.drillRounds || 0) + 1;
   saveData(data);
 
-  const s = drillGroupStats(kp);
   const wrongNow = st.wrongIds.length;
   const partialNow = (st.partialIds || []).length;
   const retries = st.retries || 0;
-  const idx = drillGroups().findIndex(k => k.id === kp.id);
-  const nextKp = idx >= 0 ? drillGroups()[idx + 1] : null;
-
-  document.getElementById('drillCard').style.display = 'none';
-  const box = document.getElementById('drillDone');
-  box.style.display = '';
   const parts = [`本轮 ${st.baseCount || st.list.length} 题`];
   if (retries) parts.push(`答错的隔几道插回来重做 ${retries} 次`);
   parts.push(wrongNow ? `还错 ${wrongNow} 道` : '没有全错的题');
   if (partialNow) parts.push(`部分对 ${partialNow} 道`);
+
+  document.getElementById('drillCard').style.display = 'none';
+  const box = document.getElementById('drillDone');
+  box.style.display = '';
+
+  if (folder) {
+    const fs = favFolderStats(proj(), folder);
+    const answerableTotal = Math.max(0, fs.total - fs.pending);
+    parts.push(`夹内错题 ${fs.wrong} 道`);
+    box.innerHTML = `
+      <h3 style="margin-bottom:8px;">🎉 这一轮刷完了</h3>
+      <p style="color:var(--text-secondary);font-size:.9rem;margin-bottom:12px;">
+        📁 ${escapeHtml(folder.name || '收藏夹')} · ${parts.join(' · ')}
+      </p>
+      <p style="color:var(--text-muted);font-size:.8rem;margin-bottom:12px;">夹内进度：已作答 ${fs.seen}/${answerableTotal}（完成首轮） · 已掌握 ${fs.mastered}/${answerableTotal}（全对达标）。下一轮排序：错题 → 部分对 → 未作答 → 已掌握。</p>
+      <div class="btn-row">
+        <button class="btn btn-primary" onclick="startFolderDrill(${jsStr(folder.id)},'seq')">🔁 再练一遍</button>
+        ${wrongNow ? `<button class="btn" onclick="startFolderDrill(${jsStr(folder.id)},'wrong')">只练本轮错题（${wrongNow}）</button>` : ''}
+        ${(wrongNow + partialNow) ? `<button class="btn" onclick="startFolderDrill(${jsStr(folder.id)},'weak')">只练没全对的（${wrongNow + partialNow}）</button>` : ''}
+        <button class="btn btn-ghost" onclick="startFolderDrill(${jsStr(folder.id)},'random')" title="打乱题目顺序再刷一遍">🔀 乱序再刷</button>
+        <button class="btn btn-ghost" onclick="exitDrill()">返回列表</button>
+      </div>`;
+    renderBank();
+    return;
+  }
+
+  const s = drillGroupStats(kp);
+  const idx = drillGroups().findIndex(k => k.id === kp.id);
+  const nextKp = idx >= 0 ? drillGroups()[idx + 1] : null;
   parts.push(`组内错题 ${s.wrong} 道`);
   const answerableTotal = Math.max(0, s.total - s.pending);
   box.innerHTML = `

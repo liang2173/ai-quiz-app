@@ -104,18 +104,35 @@ function imageMimeByName(name) {
 // ──────────────────────────────────────
 // 1.6 多选题 / 共用选项题：判定、答案归一、判分（刷题与练习共用）
 // ──────────────────────────────────────
-// 这道选择题是不是多选：看 multi 标记；老数据没标记时，从答案写法反推
+// 这道选择题是不是多选：有 multi 标记就听标记（false 也算数，不再反推——
+// 选项原文里自带分号（如「5000㎡；2500㎡」）时，靠答案里的分号反推会把单选题误判成多选）；
+// 只有老数据完全没写 multi 字段时，才从答案写法反推
 function isMultiQuestion(q) {
   if (!q || q.type !== 'choice' || q.judge) return false;
-  if (q.multi) return true;
+  if (q.multi === true) return true;
+  if (q.multi === false) return false;
   const a = String(q.answer || '').trim();
+  if (!a) return false;
+  const opts = (q.options || []).map(o => normalizeForMatch(normOptionText(o))).filter(Boolean);
+  // 答案整段就是某一个选项的原文：单选（哪怕选项里带分号）
+  const whole = normalizeForMatch(a);
+  if (opts.some(o => o === whole)) return false;
   const letters = a.replace(/[\s,，、；;．.\-]/g, '').toUpperCase();
   if (/^[A-Z]{2,}$/.test(letters)) {
     const n = (q.options || []).length;
     const idxs = letters.split('').map(l => l.charCodeAt(0) - 65);
     if (idxs.every(i => i >= 0 && i < n) && new Set(idxs).size >= 2) return true;
   }
-  if (a && /[；;]/.test(a) && (q.options || []).length > 1) return true;          // 多个选项原文用；连接
+  // 多个选项原文用；连接：拆开后要能分别对上两个以上不同的选项，才算多选
+  if (/[；;]/.test(a) && opts.length > 1) {
+    const parts = a.split(/[；;]/).map(s => normalizeForMatch(s)).filter(Boolean);
+    const hitIdx = parts.map(p => {
+      const exact = opts.findIndex(o => o === p);
+      if (exact >= 0) return exact;
+      return opts.findIndex(o => o.includes(p) || p.includes(o));
+    });
+    if (parts.length >= 2 && hitIdx.every(i => i >= 0) && new Set(hitIdx).size >= 2) return true;
+  }
   return false;
 }
 

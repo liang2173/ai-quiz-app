@@ -11,6 +11,7 @@ An AI-powered memory reinforcement tool built on cognitive science. Upload your 
 - **📈 Multi-Level Progression** — Choice → Fill-in-blank → Short-answer → Mastered; wrong short-answers auto-demote to choice level; mastered items auto-review after configurable interval
 - **🔪 Kill & Respawn** — "Kill" mastered items to hide them; auto-respawn after 48 hours for reinforcement
 - **📁 Multi-Project Support** — Independent question banks per subject, no cross-contamination
+- **📊 Top-Bar Progress** — The progress bar and total progress only appear on the Study tab (current batch mastered / batch total, plus whole-project mastered count when there are multiple batches); hidden on Practice, Bank and Settings tabs, where practice-set progress lives in each group's "answered / mastered" badges; a project with no study knowledge points no longer shows 0/0
 - **🧩 Batched Practice** — 10 knowledge points per batch, unlock progressively; batch summary shows full content of all KPs, supports re-adding to next batch and viewing all questions
 - **⭐ Understand-Only & Wrong Book** — Mark low-priority items for quick review; collect mistakes in a dedicated mode for focused practice
 - **📡 Live AI Progress** — Streaming output, progress bar, stage indicators, and card-based result preview
@@ -18,14 +19,15 @@ An AI-powered memory reinforcement tool built on cognitive science. Upload your 
 - **✏️ Multi-Blank Fill** — Multiple blanks in one question, each with its own input field and independent grading
 - **📊 Learning Stats** — Dashboard showing daily/total answers, accuracy, mastery progress, and weakest knowledge points
 - **📥 Auto-Backup** — Automatic `.json` backup download on every import; never lose data to a browser cache clear
-- **📝 Mock Exam** — Answer a full paper in original order with a timer, question-number answer sheet, and one-shot grading; objective items are auto-graded and subjective items use a four-tier self-assessment (all correct / mostly correct / partial / blank)
+- **📝 Mock Exam** — Answer a full paper in original order with a timer, question-number answer sheet, and one-shot grading; objective items are auto-graded and subjective items are self-scored against the reference answer (0 to full marks)
 - **📥 Standard Question Bank JSON Import** — Import question structures exported from Chaoxing-style platforms; item counts stay identical to the source file, nothing is split or rewritten
 - **🧩 Grouped Cloze** — One option set per blank; the whole group counts as one question and is scored by the number of blanks answered correctly
 - **🪜 Sub-question Splitting** — Numbered prompts such as (1) (2) (3) inside a stem become separate cards, each with its own answer box while the question keeps a single total score
 - **📱 Mobile Ready** — Verified at 390px width with no horizontal overflow; buttons no longer squeeze and the exam header stays on one line
 - **🎯 Question-Bank Practice** — Repeated drill over an imported bank: resume where you left off; wrong answers are re-inserted mid-queue; progress counts distinct questions only, retries don't take a slot; single- and multi-choice options are reshuffled every time a question opens, so you can't ride on position memory
-- **🔍 Per-Question Deep Analysis & Follow-Up** — On-demand AI call after answering: first checks whether the stem, options and answer are self-consistent, then explains the concept, option-by-option, common traps and a one-line memory hook; the analysis is cached locally and not regenerated on revisit; follow-up chat is stored separately and survives analysis regeneration
-- **🎲 Random Paper** — Build a paper from several practice groups: per-type quotas by default (single choice, true/false, multiple choice, shared-option groups, cloze, fill-in-the-blank, short answer, and other subjective labels such as term explanation or essay are detected from the pool; default quotas normalize across the families present to 100 points, keeping uniform scores carried by the source questions), or a fixed total question count; weights for untried and wrong answers, optional one-question-per-topic guarantee, shuffled questions and options, optional countdown with auto-submit; the last 20 papers are kept and can be retried whole or wrong-only; one-click printing of an A4 blank paper or a version with answers (also saveable as PDF)
+- **📁 Practice Folders (Favorites)** — While drilling a group, star easy-to-confuse questions (e.g. people in planning history) into named folders; a question can sit in several folders and each folder can be drilled on its own. Folders share the same attempt records as the original groups, so their seen/mastered counts update together, and folders can also serve as a draw scope for random papers
+- **🔍 Per-Question Deep Analysis & Follow-Up** — On-demand AI call after answering: first checks whether the stem, options and answer are self-consistent, then explains the concept and a type-specific third section (option-by-option for choice questions, per-blank rationale for fill-in-the-blank, scoring points for subjective questions), followed by common traps and a one-line memory hook; when referring to options it always quotes the option text instead of letters (options are shuffled on screen); the analysis is cached locally and not regenerated on revisit; follow-up chat is stored separately and survives analysis regeneration
+- **🎲 Random Paper** — Build a paper from practice groups, knowledge points or folders: per-type quotas by default (single choice, true/false, multiple choice, shared-option groups, cloze, fill-in-the-blank, short answer, and other subjective labels such as term explanation or essay are detected from the pool; default quotas normalize across the families present to 100 points, keeping uniform scores carried by the source questions), or a fixed total question count; weights for untried and wrong answers, optional one-question-per-topic guarantee, shuffled questions and options; unfinished papers are kept as local drafts (up to 20 per project, a new paper never overwrites an old draft; the timer pauses on exit / project switch / page close and resumes where it left off, so elapsed time only counts time on the paper); optional countdown with auto-submit (paused while away, only fires inside the paper); the last 20 submitted papers are kept and can be retried whole or wrong-only; one-click printing of an A4 blank paper or a version with answers (also saveable as PDF)
 
 ## 🚀 Quick Start
 
@@ -74,24 +76,35 @@ Three methods:
 
 1. Click "📝 Mock Exam" on the practice list — answer from question 1 to the last one in original order
 2. The header shows progress and elapsed time; the answer sheet at the bottom jumps to any question
-3. Objective items are graded automatically; subjective items use a four-tier self-assessment (100% / 75% / 40% / 0%) or a manually entered score
+3. Objective items are graded automatically; subjective items are self-scored by entering a score from 0 to full marks
 4. The result page shows your answer and the reference answer for every question, with subjective answers split by sub-question
+
+### Practice Folders (Favorites)
+
+1. The drill header for a practice group has a "☆ 收藏 / ★ 已收藏" button; click it to tick existing folders or type a new folder name and create one on the spot; untick to remove. Folders cover practice-group questions only — the ★ on the study page is still the wrong-answer book and stays separate
+2. The first favorite auto-creates a default folder named "我的收藏"; folders can be renamed or deleted, a question can belong to multiple folders, and duplicate names get a ` (2)` suffix automatically
+3. The practice page lists every folder with its question count, seen x/y (first pass done), mastered z/y (all correct) and wrong count; actions: "▶ 练这个夹", "🔀 乱序", "🔁 只练错题" (when there are wrong ones), "查看题目" (view answers or remove a question), "✎ 改名", "🗑"
+4. Folder drills reuse the group drill engine: grading, wrong-answer re-insertion, deep analysis and resume-on-exit all behave the same; the header shows the folder name plus round progress and folder progress. Leaving mid-round saves a session; the next "▶ 练这个夹" resumes it, and adding/removing questions invalidates an old session
+5. Folders share attempt records with the original groups: answering in a folder updates the question's attempt count, wrong flags and the group's seen/mastered counts; it does not advance study progression or add rounds to the group
+6. Folder items are references into original groups: deleting a group cleans up its folder references; references that can no longer be resolved are skipped; clearing a project clears its folders; merging imports merges folders by name and remaps question references
+7. In the Random Paper panel, folders appear as selectable scopes (prefixed 📁) and are not ticked by default (their questions are already covered by the source groups); "只选收藏夹" selects only folders to build a folder-only paper (e.g. a "人名" paper); a question selected via both its group and a folder is counted once
 
 ### Random Paper
 
-1. On the practice list click "🎲 Random Paper"; tick the groups to draw from (all by default), the total pool size is shown in the header
+1. On the practice list click "🎲 Random Paper"; tick the scopes to draw from (all groups/knowledge points are ticked by default, folders are not; use "只选收藏夹" for a folder-only paper), the total pool size is shown in the header, and a question drawn via both its group and a folder is counted once
 2. Per-type quotas are the default: the panel lists the types present in the pool — single choice, true/false, multiple choice, shared-option groups, cloze, fill-in-the-blank, short answer and other subjective labels — and assigns a 100-point default plan weighted 40/20/10/30 across objective single choice / multiple choice / fill-in-the-blank / subjective (normalized across whichever families are present); uniform scores carried by the source questions are preserved, every available type gets at least one question, and the total is clamped to available questions or falls back to the closest achievable total when source scores cannot hit exactly 100; tick types and adjust question counts or points per question, or switch to a total question count
 3. Drawing preference has three levels: untried first with wrong answers weighted (default), wrong first, or fully random; "at least one per topic" prevents a whole chapter from being missed
 4. Question order defaults to single choice → true/false → multiple choice → shared-option groups → cloze → fill-in-the-blank → short answer (other subjective labels after short answer) and can be shuffled in the panel. Option shuffling applies to single/multi choice only — grouped questions keep their order; grading and records always go back to the original question
-5. Duration 0 means no limit; any other number runs a countdown that auto-submits
-6. After submitting, only correctness and attempt counts are recorded — progression is untouched; the paper is saved under "🗂 Papers" and can be retried whole or wrong-only
-7. At most 20 papers are kept; deleting one does not touch the question bank
-8. Both the answering page and the result page offer "🖨 Print blank paper" and "🖨 Print with answers": the paper is laid out for A4 using the current question order and shuffled options, ready to print or save as PDF from the browser dialog; the answer version starts a new page with reference answers and explanations
+5. Duration 0 means no limit; any other number runs a countdown that auto-submits inside the paper; the timer pauses on exit, project switch or page close and resumes where it left off — time spent away is not counted
+6. "Submit" sits at the top right next to "Save & exit"; leaving without submitting stores the paper, answers and config as a local draft listed at the top of "🗂 Papers" (last-answered time, answered x/y, elapsed time, plus remaining time for timed papers), resumable via "▶ Resume". Up to 20 unfinished drafts are kept per project and a new paper no longer overwrites an old draft (when full, it asks to delete an old one first); submitting removes only that paper's draft
+7. After submitting, only correctness and attempt counts are recorded — progression is untouched; the paper is saved under "🗂 Papers" and can be retried whole or wrong-only
+8. At most 20 papers are kept; deleting one does not touch the question bank
+9. Both the answering page and the result page offer "🖨 Print blank paper" and "🖨 Print with answers": the paper is laid out for A4 using the current question order and shuffled options, ready to print or save as PDF from the browser dialog; the answer version starts a new page with reference answers and explanations
 
 ### Deep Analysis & Follow-Up
 
 1. After answering a question, a "🔍 Deep Analysis" button appears below the stem; a confirmation dialog prevents accidental API calls
-2. The AI first checks the question and answer for consistency: doubtful points are marked "⚠ 疑点" with a rationale; otherwise it explains the concept, each option, common traps and a memory hook
+2. The AI first checks the question and answer for consistency: doubtful points are marked "⚠ 疑点" with a rationale; otherwise it explains the concept, a type-specific third section (option-by-option for choice, per-blank rationale for fill-in-the-blank, scoring points for subjective), common traps and a memory hook; options are always quoted by their text, never by A/B/C/D, so the explanation matches the shuffled on-screen order
 3. The analysis is stored on the question and shown directly on revisit; you can "↻ Regenerate" or "📋 Copy" it
 4. "💬 Follow-up" opens the per-question chat; history keeps at most 40 entries; old follow-ups are flagged after the analysis is regenerated
 
@@ -103,6 +116,7 @@ Question structures exported from Chaoxing-style platforms can be converted into
 - Grouped cloze (one option set per blank) also counts as a single question and is scored per blank
 - Numbered sub-questions in a subjective item become independent cards, one answer box each
 - Images can be supplied two ways: `{"img": 1}` plus a matching image file (`img1.png`, picked in the "choose images" selector), or a base64 data URL written straight into the JSON (`{"img": "data:image/jpeg;base64,..."}`). The latter keeps a JSON self-contained, which is handy when importing on a phone
+- Such banks are imported as one practice set (no level progression, no mastery elimination). "Import by knowledge point" into the drill flow only appears when the whole file fits the three-level structure: every question carries exactly one `knowledge` source, only single/multi/fill/subjective types are used (no shared-option, cloze, multi-part subjective or image questions), and after grouping by source at least half of the groups contain two or more question types. Otherwise the preview explains why and only the practice-set option is offered
 
 ### Let an AI Agent Build the Question Bank (No API Key)
 

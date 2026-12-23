@@ -247,7 +247,8 @@ function normalizeQuestionItem(raw, idx) {
   });
   const text = bodyParts.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   const analysis = Array.isArray(raw.analysis) ? raw.analysis.join('\n') : String(raw.analysis || '');
-  const knowledge = Array.isArray(raw.knowledge) ? raw.knowledge.join('、') : String(raw.knowledge || '');
+  const knowledgeList = Array.isArray(raw.knowledge) ? raw.knowledge.map(x => String(x == null ? '' : x).trim()).filter(Boolean) : null;
+  const knowledge = knowledgeList ? knowledgeList.join('、') : String(raw.knowledge || '');
   const answer = String(raw.answer == null ? '' : raw.answer).trim();
   const score = parseFloat(raw.score);
 
@@ -262,6 +263,7 @@ function normalizeQuestionItem(raw, idx) {
     answer,
     explanation: analysis.trim(),
     knowledge: knowledge.trim(),
+    knowledgeCount: knowledgeList ? knowledgeList.length : (knowledge.trim() ? 1 : 0),
     options: [],
     subs: null,
     blanks: null,
@@ -465,6 +467,51 @@ function jsonKnowledgeGroupCount(items) {
   return jsonHasKnowledge(items) ? jsonKnowledgeGroups(items).length : 0;
 }
 
+// 「按知识点导入刷题」的准入检查：刷题是三级晋级（选择→填空→简答），只收按三级题组出的 AI 题库。
+// 三个条件全过才放行（用真实题库对照过：AI 生成的遥感题库 / 学习通导出的周次作业）：
+//   1. 每道题只挂一个知识点出处（knowledge 是单个字符串，或只有一个元素的数组）
+//   2. 题型只用刷题支持的：单选（含判断）、多选、填空、简答（名词解释、论述等归简答）；
+//      共用选项、完型填空、带小问的主观题、带图题都不收
+//   3. 按出处分组后，至少一半的知识点组包含两种以上受支持的题型（防"一堆单题知识点标签"）
+function jsonStudyEligibility(items, unsupportedCount) {
+  const list = items || [];
+  const res = { ok: false, reasons: [], total: list.length, groups: 0, crossType: 0, noKnowledge: 0, multiKnowledge: 0, hasParts: 0, hasImages: 0, badKinds: [] };
+  if (!list.length) { res.reasons.push('没有可导入的题目'); return res; }
+  const allowed = ['single', 'multi', 'fill', 'subjective'];
+  const kindName = { shared: '共用选项题', cloze: '完型填空' };
+  const badCount = {};
+  const groups = new Map();
+  list.forEach(it => {
+    const k = String((it && it.knowledge) || '').trim();
+    const kc = (it.knowledgeCount == null) ? (k ? 1 : 0) : it.knowledgeCount;
+    if (!k || !kc) res.noKnowledge++;
+    else if (kc > 1) res.multiKnowledge++;
+    if (allowed.indexOf(it.kind) < 0) {
+      const label = kindName[it.kind] || ('不支持的题型（' + (it.originType || '未知') + '）');
+      badCount[label] = (badCount[label] || 0) + 1;
+    }
+    if (it.kind === 'subjective' && it.parts && it.parts.length) res.hasParts++;
+    if ((it.images && it.images.length) || (it.inlineImages && it.inlineImages.length)) res.hasImages++;
+    if (k && kc === 1 && allowed.indexOf(it.kind) >= 0) {
+      if (!groups.has(k)) groups.set(k, new Set());
+      groups.get(k).add(it.kind);
+    }
+  });
+  res.groups = groups.size;
+  groups.forEach(set => { if (set.size >= 2) res.crossType++; });
+  res.badKinds = Object.keys(badCount).map(k => k + '×' + badCount[k]);
+  if (unsupportedCount > 0) res.reasons.push(`有 ${unsupportedCount} 题认不出题型`);
+  if (res.noKnowledge) res.reasons.push(`有 ${res.noKnowledge} 题没有知识点出处`);
+  if (res.multiKnowledge) res.reasons.push(`有 ${res.multiKnowledge} 题同时挂了多个知识点`);
+  if (res.badKinds.length) res.reasons.push('有刷题不收的题型：' + res.badKinds.join('、'));
+  if (res.hasParts) res.reasons.push(`有 ${res.hasParts} 道带小问的主观题`);
+  if (res.hasImages) res.reasons.push(`有 ${res.hasImages} 道带图的题`);
+  if (!res.groups) res.reasons.push('没有能按知识点分组的内容');
+  else if (res.crossType * 2 < res.groups) res.reasons.push(`知识点不成套（${res.groups} 个知识点里只有 ${res.crossType} 个包含两种以上题型）`);
+  res.ok = res.reasons.length === 0;
+  return res;
+}
+
 // 内部统一格式 → 一个练习组（一份作业一个组，不晋级、不斩杀，方便整份重做/模拟考）
 function buildJSONKP(items, title, bindImage) {
   const questions = { choice: [], fill_blank: [], short_answer: [] };
@@ -656,10 +703,16 @@ function renderJsonPreview() {
         '</details>'
       : '';
     const kGroups = jsonKnowledgeGroupCount(p.items);
+    const elig = jsonStudyEligibility(p.items, p.unsupported.length);
+    const routeLine = !kGroups
+      ? '没有 knowledge 出处字段 → 整份作为练习组（不晋级）'
+      : (elig.ok
+        ? `按 knowledge 拆成 ${kGroups} 个知识点 → 刷题（选择→填空→简答晋级）`
+        : `不符合刷题的三级题库结构 → 只能作为整份练习组导入（${escapeHtml(elig.reasons.join('；'))}）`);
     return `<div class="json-file-row">
       <div><strong>${escapeHtml(f.name)}</strong> · 识别 ${p.items.length}/${p.total} 题</div>
       <div style="font-size:.8rem;color:var(--text-secondary);">${escapeHtml(kinds || '—')}</div>
-      <div style="font-size:.8rem;color:var(--text-secondary);">${kGroups ? `按 knowledge 拆成 ${kGroups} 个知识点 → 刷题（选择→填空→简答晋级）` : '没有 knowledge 出处字段 → 整份作为练习组（不晋级）'}</div>
+      <div style="font-size:.8rem;color:var(--text-secondary);">${routeLine}</div>
       ${needAns ? `<div style="font-size:.8rem;color:var(--warning);">待补答案 ${needAns} 题（导入后可在题库里补）</div>` : ''}
       ${missImg ? `<div style="font-size:.8rem;color:var(--warning);">有 ${missImg} 张图没找到对应图片文件（题干里会缺图）</div>` : ''}
       ${unsup}
@@ -667,13 +720,18 @@ function renderJsonPreview() {
   }).join('');
 
   const total = files.reduce((s, f) => s + (f.parsed.ok ? f.parsed.items.length : 0), 0);
-  const studyFiles = files.filter(f => f.parsed.ok && jsonHasKnowledge(f.parsed.items));
+  const okFiles = files.filter(f => f.parsed.ok && f.parsed.items.length);
+  // 整批都符合三级题库结构才给「按知识点导入刷题」；只要有一份不合格，就只留整份练习组
+  const badFiles = okFiles.filter(f => !jsonStudyEligibility(f.parsed.items, f.parsed.unsupported.length).ok);
+  const studyFiles = okFiles.filter(f => jsonHasKnowledge(f.parsed.items));
   const studyGroups = studyFiles.reduce((s, f) => s + jsonKnowledgeGroupCount(f.parsed.items), 0);
   const studyTotal = studyFiles.reduce((s, f) => s + f.parsed.items.length, 0);
-  const importBtns = studyGroups > 0
+  const canStudy = studyGroups > 0 && badFiles.length === 0;
+  const importBtns = canStudy
     ? `<button class="btn btn-primary" onclick="importJsonToBank('study')">按知识点导入刷题（${studyGroups} 个知识点 · ${studyTotal} 题 · 三级晋级）</button>
        <button class="btn btn-ghost" onclick="importJsonToBank('drill')" title="不拆知识点、不晋级，整份原题反复刷和模拟考试">作为整份练习组导入（不晋级）</button>`
-    : `<button class="btn btn-primary" onclick="importJsonToBank('drill')">导入为练习组（共 ${total} 题）</button>`;
+    : `<button class="btn btn-primary" onclick="importJsonToBank('drill')">导入为练习组（共 ${total} 题）</button>` +
+      (studyGroups > 0 ? `<div style="font-size:.78rem;color:var(--warning);margin-top:6px;">有文件不符合刷题的三级题库结构，本次整批只能作为练习组导入。</div>` : '');
   box.innerHTML = rows + `<div style="margin-top:10px;">
     ${importBtns}
     <button class="btn btn-ghost" onclick="jsonReset()">清空</button>
@@ -683,6 +741,14 @@ function renderJsonPreview() {
 function importJsonToBank(mode) {
   const files = _jsonState.files.filter(f => f.parsed.ok && f.parsed.items.length);
   if (!files.length) { toast('没有可导入的题目', 'error'); return; }
+  if (mode === 'study') {
+    const bad = files.find(f => !jsonStudyEligibility(f.parsed.items, f.parsed.unsupported.length).ok);
+    if (bad) {
+      const why = jsonStudyEligibility(bad.parsed.items, bad.parsed.unsupported.length).reasons.join('；');
+      toast('不符合刷题的三级题库结构（' + why + '），请改用「导入为练习组」', 'error');
+      return;
+    }
+  }
   const p = proj();
   const forceDrill = mode === 'drill';
   const studyKPs = [];
@@ -700,35 +766,47 @@ function importJsonToBank(mode) {
       });
       return out;
     };
-    if (!forceDrill && jsonHasKnowledge(f.parsed.items)) {
+    if (!forceDrill && jsonHasKnowledge(f.parsed.items) && jsonStudyEligibility(f.parsed.items, f.parsed.unsupported.length).ok) {
       buildJSONKPs(f.parsed.items, f.base, bindImage).forEach(kp => studyKPs.push(kp));
     } else {
       drillKPs.push(buildJSONKP(f.parsed.items, f.base, bindImage));
     }
   });
   saveImageBank();
+  // 同一份题库再导一次：出处（知识点名）已经在刷题里的跳过，免得出现两份一样的知识点
+  const existedContents = new Set(p.kps.filter(k => !k.drill).map(k => String(k.content || '').trim()));
+  let dupSkipped = 0;
+  const freshStudy = [];
+  studyKPs.forEach(kp => {
+    const key = String(kp.content || '').trim();
+    if (existedContents.has(key)) { dupSkipped++; return; }
+    existedContents.add(key);
+    freshStudy.push(kp);
+  });
   const hadRegular = p.kps.some(k => !k.drill);
-  if (studyKPs.length) {
-    assignBatches(studyKPs);
-    studyKPs.forEach(kp => p.kps.push(kp));
-    if (!hadRegular) p.activeBatch = studyKPs[0].batch || 1;
+  if (freshStudy.length) {
+    assignBatches(freshStudy);
+    freshStudy.forEach(kp => p.kps.push(kp));
+    if (!hadRegular) p.activeBatch = freshStudy[0].batch || 1;
   }
   drillKPs.forEach(kp => p.kps.push(kp));
   saveData(data);
   const parts = [];
-  if (studyKPs.length) {
-    const n = studyKPs.reduce((s, kp) => s + (kp.questions.choice?.length || 0) + (kp.questions.fill_blank?.length || 0) + (kp.questions.short_answer?.length || 0), 0);
-    parts.push(`已按知识点导入 ${studyKPs.length} 个知识点（${n} 题）到刷题`);
+  if (freshStudy.length) {
+    const n = freshStudy.reduce((s, kp) => s + (kp.questions.choice?.length || 0) + (kp.questions.fill_blank?.length || 0) + (kp.questions.short_answer?.length || 0), 0);
+    parts.push(`已按知识点导入 ${freshStudy.length} 个知识点（${n} 题）到刷题`);
   }
+  if (dupSkipped) parts.push(`跳过 ${dupSkipped} 个已存在的知识点`);
   if (drillKPs.length) {
     const n = drillKPs.reduce((s, k) => s + drillAllQuestions(k).length, 0);
     parts.push(`已导入 ${drillKPs.length} 个练习组（${n} 题）`);
   }
-  toast(parts.join('；'), 'success');
+  if (!parts.length) parts.push('没有新题目可导入');
+  toast(parts.join('；'), (freshStudy.length || drillKPs.length) ? 'success' : 'info');
   jsonReset();
   renderBank();
   renderDrillList();
-  if (studyKPs.length) {
+  if (freshStudy.length) {
     if (typeof updateBatchSelect === 'function') updateBatchSelect();
     if (typeof renderStudy === 'function') renderStudy();
   }
@@ -912,7 +990,7 @@ function startExam(kpId) {
   drillState = null;
   examState = {
     kpId, list, idx: 0, answers: {},
-    startedAt: Date.now(), submitted: false, result: null, timer: null
+    startedAt: Date.now(), elapsedMs: 0, submitted: false, result: null, timer: null
   };
   document.getElementById('drillCard').style.display = 'none';
   document.getElementById('drillDone').style.display = 'none';
@@ -964,11 +1042,21 @@ function examFmtTime(sec) {
   return (m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r;
 }
 
+// 已用时（毫秒）：只累计真正在卷面上的时间；中途退出/暂存后不计，恢复作答接着累计
+// elapsedMs 是之前几段累计的时间，startedAt 是当前这段的起点；交卷后只看 elapsedMs
+function examElapsedMs(st, now) {
+  if (!st) return 0;
+  const base = st.elapsedMs || 0;
+  if (st.submitted || !st.startedAt) return base;
+  const t = now === undefined ? Date.now() : now;
+  return base + Math.max(0, t - st.startedAt);
+}
+
 // 计时：不限时正着数；设了总时长就倒数，到点自动交卷
 function examTimerText() {
   const st = examState;
   if (!st) return '00:00';
-  const elapsed = (Date.now() - st.startedAt) / 1000;
+  const elapsed = examElapsedMs(st) / 1000;
   if (st.limitMs > 0) return '剩余 ' + examFmtTime(Math.max(0, Math.ceil(st.limitMs / 1000 - elapsed)));
   return examFmtTime(elapsed);
 }
@@ -980,7 +1068,7 @@ function examTick() {
   if (el) el.textContent = examTimerText();
   const topEl = document.getElementById('examTopTimer');
   if (topEl) topEl.textContent = examTimerText();
-  if (st.limitMs > 0 && Date.now() - st.startedAt >= st.limitMs) {
+  if (st.limitMs > 0 && examElapsedMs(st) >= st.limitMs) {
     toast('时间到，自动交卷', 'info');
     examSubmit(true);
   }
@@ -1220,6 +1308,9 @@ function examSubmit(force) {
     if (!confirm(`还有 ${blank} 题没作答，确定交卷吗？`)) return;
   }
   if (st.timer) clearInterval(st.timer);
+  // 交卷前先把本段用时并进累计值，之后 submitted=true 时 examElapsedMs 就只看累计值
+  const usedMs = examElapsedMs(st);
+  st.elapsedMs = usedMs;
   st.submitted = true;
 
   const rows = st.list.map(x => {
@@ -1233,7 +1324,7 @@ function examSubmit(force) {
 
   st.result = {
     at: Date.now(),
-    seconds: Math.floor((Date.now() - st.startedAt) / 1000),
+    seconds: Math.floor(usedMs / 1000),
     rows,
     totalFull: rows.reduce((s, r) => s + r.sc.full, 0),
     selfPending: rows.filter(r => !r.sc.auto).length
@@ -1385,21 +1476,7 @@ function fmtScore(n) {
   return String(v);
 }
 
-// 主观题自评：按「踩中几个得分点」给分，答错不倒扣（真实阅卷也是这样）
-// 全对 100% / 对大半 75% / 只踩中一点 40% / 没写或没踩中 0%，也可以自己填分
-const EXAM_SELF_LEVELS = [
-  { key: 'full', label: '全对', ratio: 1 },
-  { key: 'most', label: '对大半', ratio: 0.75 },
-  { key: 'some', label: '只踩中一点', ratio: 0.4 },
-  { key: 'none', label: '没写 / 没踩中', ratio: 0 }
-];
-
-// 自评档位 → 得分比例
-function examSelfRatio(level) {
-  const hit = EXAM_SELF_LEVELS.find(l => l.key === level);
-  return hit ? hit.ratio : 0;
-}
-
+// 主观题自评：对照参考答案自己填分（0 ~ 满分），答错不倒扣（真实阅卷也是这样）
 // 得分比例 → 熟练度档位：接近满分算全对，有分就算部分对，0 分才算全错
 function examSelfTierByRatio(ratio) {
   if (ratio >= 0.9) return 'full';
@@ -1432,22 +1509,7 @@ function examSelfApply(row, ratio) {
   row.sc.tier = tier;
 }
 
-function examSelfAssess(qId, level) {
-  const st = examState;
-  if (!st || !st.result) return;
-  const row = st.result.rows.find(r => r.q.id === qId);
-  if (!row || row.sc.auto) return;
-  examSelfApply(row, examSelfRatio(level));
-  row.selfLevel = level;
-  syncExamHistory();
-  saveData(data);
-  updateTopBar();
-  const y = window.scrollY;
-  renderExamResult();
-  window.scrollTo(0, y);
-}
-
-// 自己填分（0 ~ 满分）：和选档位一样回填分数与熟练度，不重复记账
+// 自己填分（0 ~ 满分）：回填分数与熟练度，重复修改不重复记账
 function examSelfCustom(qId) {
   const st = examState;
   if (!st || !st.result) return;
@@ -1459,7 +1521,6 @@ function examSelfCustom(qId) {
   if (!isFinite(v)) v = 0;
   v = Math.max(0, Math.min(full, v));
   examSelfApply(row, full ? v / full : 0);
-  row.selfLevel = 'custom';
   syncExamHistory();
   saveData(data);
   updateTopBar();

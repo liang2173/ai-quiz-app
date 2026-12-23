@@ -118,7 +118,13 @@ function deleteKP(kpId) {
 
   // 进度与正在进行的练习
   drillDropProgress(kpId);
-  if (typeof drillState !== 'undefined' && drillState && drillState.kpId === kpId) exitDrill();
+  if (typeof favRemoveKpRefs === 'function') favRemoveKpRefs(p, kpId);
+  if (typeof drillState !== 'undefined' && drillState && typeof drillActiveUsesKp === 'function' && drillActiveUsesKp(kpId)) {
+    drillState = null;
+    document.getElementById('drillCard').style.display = 'none';
+    document.getElementById('drillDone').style.display = 'none';
+    document.getElementById('drillListCard').style.display = '';
+  }
   if (typeof examState !== 'undefined' && examState && examState.kpId === kpId) {
     if (examState.timer) clearInterval(examState.timer);
     examState = null;

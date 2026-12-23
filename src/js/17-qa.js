@@ -1,16 +1,18 @@
 // ── 17. 单题深度解析（按需调用）──
 // 只有点了「深度解析」并确认，才发一次请求；解析存在题目对象上，跟着项目一起进 localStorage 和备份
 
-const QA_SYSTEM_PROMPT = `你是一位国土空间规划课程的助教，正在给学生逐题精讲。
+const QA_SYSTEM_PROMPT = `你是一位课程助教，正在给学生逐题精讲。
 题库里的题目、选项和答案都是 AI 从讲义和作业里抽取的，可能有错漏：答案和选项对不上、多选却只给了一个答案、题干漏了前提、两个选项其实都成立，这些都可能出现。
 所以你必须先核对、再讲解，绝不能顺着一个错误答案硬讲。讲解的目标是让学生自己能判断这道题值不值得信。
+程序显示题目时会把选项顺序随机打乱，所以讲解时提到选项一律引用选项原文（可以加引号），不要用 A、B、C、D 之类的字母指代。
 篇幅分配上，「考点」这一段要讲透：把这道题背后的概念、它在课程里的位置、为什么容易考，都交代清楚；其余各段保持简短。`;
 
 let qaBusy = false;
 let qaChatBusy = false;
 
-const QA_CHAT_SYSTEM_PROMPT = `你是国土空间规划课程的助教，学生正在就刚看到的一道题追问。
+const QA_CHAT_SYSTEM_PROMPT = `你是一位课程助教，学生正在就刚看到的一道题追问。
 上面已经给过这份题目的解析；回答要接着解析往下说，不要重复解析全文，200 字以内，能举例就举例。
+程序里的选项顺序是随机打乱的，提到选项同样引用选项原文，不要用 A、B、C、D 之类的字母指代。
 题库和解析都是 AI 生成的，可能有错漏。如果你发现题目答案或解析本身有问题，直接指出来并说明依据，不要为了圆场去编。
 学生问的和这道题无关时，用一句话提醒回到题目，别跑题。`;
 
@@ -44,29 +46,81 @@ function qaTimeLabel(ts) {
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
 
+// 选项只列原文、不编号：程序里选项顺序会随机打乱，用字母指代会和屏幕对不上
+function qaOptionLines(options, indent) {
+  const pad = indent || '  ';
+  return (options || []).map(normOptionText).filter(Boolean).map(o => pad + '· ' + o);
+}
+
+// 选择题的标注答案换成选项原文（字母换算成原文；多选用「；」连起来）
+function qaChoiceAnswerText(q) {
+  const list = (q.options || []).map(normOptionText).filter(Boolean);
+  const raw = String(q.answer || '').trim();
+  if (!raw) return '未标注';
+  if (isMultiQuestion(q)) {
+    const arr = multiAnswerTexts(q);
+    if (arr.length) return arr.join('；');
+  }
+  const t = normOptionText(raw);
+  if (list.indexOf(t) >= 0) return t;
+  const letters = raw.replace(/[\s,，、；;．.\-]/g, '').toUpperCase();
+  if (/^[A-Z]+$/.test(letters)) {
+    const arr = letters.split('').map(l => list[l.charCodeAt(0) - 65]).filter(Boolean);
+    if (arr.length === letters.length && arr.length) return arr.join('；');
+  }
+  return raw;
+}
+
 // 把题目拼成给模型的上下文
 function qaQuestionDigest(q) {
   const lines = [];
+  const shared = q.type === 'choice' && isSharedGroup(q);
+  const cloze = q.type === 'choice' && isClozeGroup(q);
   lines.push('【题型】' + questionTypeLabel(q.type, q));
   lines.push('【题干】' + (q.text || '（无题干）'));
-  const opts = (q.options || []).map(normOptionText);
-  if (opts.length) {
-    lines.push('【选项】');
-    opts.forEach((o, i) => lines.push('  ' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[i] + '. ' + o));
-  }
-  if (q.subs && q.subs.length) {
+  if (shared) {
+    lines.push('【共用选项】（选项不编号）');
+    lines.push(...qaOptionLines(q.options));
     lines.push('【小题】');
-    q.subs.forEach((s, i) => {
-      lines.push('  ' + (s.subNo || ('(' + (i + 1) + ')')) + ' ' + (s.text || '') + '　标注答案：' + (s.answer || '未标注'));
+    (q.subs || []).forEach((s, i) => {
+      const idx = sharedSubAnswerIdx(q, s);
+      const ans = idx >= 0 ? normOptionText((q.options || [])[idx]) : (s.answer || '未标注');
+      lines.push('  ' + (s.subNo || ('(' + (i + 1) + ')')) + ' ' + (s.text || '') + '　标注答案：' + ans);
     });
+  } else if (cloze) {
+    lines.push('【完型填空】每空从自己那组选项里选一个（选项不编号）');
+    (q.subs || []).forEach((s, i) => {
+      lines.push('  ' + (s.subNo || ('(' + (i + 1) + ')')) + ' 第 ' + (i + 1) + ' 空的选项：');
+      lines.push(...qaOptionLines(s.options, '    '));
+      const idx = clozeSubAnswerIdx(s);
+      const ans = idx >= 0 ? normOptionText((s.options || [])[idx]) : (s.answer || '未标注');
+      lines.push('    标注答案：' + ans);
+    });
+  } else if (q.type === 'choice') {
+    const opts = (q.options || []).map(normOptionText).filter(Boolean);
+    if (opts.length) {
+      lines.push('【选项】（选项不编号，顺序不固定）');
+      lines.push(...qaOptionLines(opts));
+    }
+    lines.push('【标注答案】' + qaChoiceAnswerText(q));
+  } else {
+    lines.push('【标注答案】' + (q.answer || '未标注'));
   }
-  lines.push('【标注答案】' + (q.answer || '未标注'));
   if (q.explanation) lines.push('【题库原解析（可能不全，只作参考）】' + q.explanation);
   lines.push('');
-  lines.push('请按下面五段回答，纯文本，不要用 # 和 * 这类 Markdown 符号，不要重复题干原话，总长 460 字以内：');
-  lines.push('1. 核对：题干、选项、答案是否自洽。发现问题就用「⚠ 疑点：」开头写清楚，并说明判断依据；没问题就写「核对无异常：」加一句理由。');
+  // 第三段按题型换写法：选择题逐项讲，填空题按空讲依据，简答/主观题按得分点讲
+  const thirdLine = q.type === 'choice'
+    ? '3. 逐项：正确项为什么对，其余每一项错在哪（多选题要逐个选项说明属于还是不属于；提到选项引用原文，不写字母）。'
+    : q.type === 'fill_blank'
+      ? '3. 每空依据：逐个空说明为什么填这个答案、容易出现哪种写错；多个空就按空逐一讲。'
+      : '3. 得分点：对照参考答案，把答案拆成几条得分点，说明每条在讲什么、答到哪一步算踩中；有多个小问的按小问分开说。';
+  const firstLine = q.type === 'choice'
+    ? '1. 核对：题干、选项、答案是否自洽。发现问题就用「⚠ 疑点：」开头写清楚，并说明判断依据；没问题就写「核对无异常：」加一句理由。'
+    : '1. 核对：题干与标注答案是否自洽。发现问题就用「⚠ 疑点：」开头写清楚，并说明判断依据；没问题就写「核对无异常：」加一句理由。';
+  lines.push('请按下面五段回答，纯文本，不要用 # 和 * 这类 Markdown 符号，不要重复题干原话，提到选项或答案一律引用原文、不要用字母指代，总长 460 字以内：');
+  lines.push(firstLine);
   lines.push('2. 考点：这一段是重点，允许比其他段长，写 3～4 句。先说这道题落在哪条概念或制度上（点名）；再交代它在课程里的位置——属于哪个板块、用来解决什么问题、和哪部分内容连着；最后说清这个点为什么值得考、最容易在哪一步想错。交代背景即可，不要展开成教科书。');
-  lines.push('3. 逐项：正确项为什么对，其余每一项错在哪（多选题要逐个选项说明属于还是不属于）。');
+  lines.push(thirdLine);
   lines.push('4. 易混：最容易和哪个概念记混，区别在哪。');
   lines.push('5. 记牢：一句话，不超过 30 字。');
   return lines.join('\n');
@@ -103,7 +157,7 @@ function qaBarHtml(q) {
       <div class="qa-chat" id="qaChat" hidden>
         <div class="qa-chat-list" id="qaChatList"></div>
         <div class="qa-chat-input">
-          <textarea id="qaChatText" rows="2" placeholder="就这道题继续问，比如：B 和 C 到底差在哪？"></textarea>
+          <textarea id="qaChatText" rows="2" placeholder="就这道题继续问，比如：这两个选项到底差在哪？"></textarea>
           <button class="btn btn-primary" onclick="qaAsk()">发送</button>
         </div>
       </div>

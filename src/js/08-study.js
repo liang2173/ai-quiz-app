@@ -43,6 +43,30 @@ function renderEmptyState() {
   }
 }
 
+// 切页 / 重绘时继续显示正在做的那道题：不重新抽题、不往冷却池里塞东西
+// （答完点「下一题」会先把 data.currentQuestion 清空，再重新抽）
+function currentStudySelection() {
+  const p = proj();
+  const kpId = data.currentKP && data.currentKP.id;
+  const qId = data.currentQuestion && data.currentQuestion.id;
+  if (!kpId || !qId) return null;
+  if (studyMode === 'understand') return null;
+  const kp = (p.kps || []).find(k => k.id === kpId);
+  if (!kp || kp.hidden || kp.drill || kp.currentLevel === 'mastered' || isPendingKP(kp)) return null;
+  const activeBatch = p.activeBatch || 1;
+  if (studyMode === 'normal' && !p.reviewMode && (kp.batch || 1) !== activeBatch) return null;
+  if (studyMode === 'wrongbook') {
+    if (!kp.inWrongBook) return null;
+    if (wrongbookSub === 'mastered') { if (!((kp.wrongCycles || 0) > 0)) return null; }
+    else if (kp.wrongCycles) return null;
+  }
+  const qs = answerableQs(kp.questions[kp.currentLevel]);
+  const q = qs.find(x => x.id === qId);
+  if (!q || q._answered) return null;   // 已经判过分的题不再原地重显（否则切页回来像没答过）
+  if (kp.currentLevel === 'short_answer' && q.understandOnly) return null;
+  return { kp, question: q };
+}
+
 function renderStudy() {
   renderEmptyState();
   updateTopBar();
@@ -85,7 +109,7 @@ function renderStudy() {
   empty.style.display = 'none'; done.style.display = 'none';
   card.style.display = '';
 
-  const selected = selectNextQuestion();
+  const selected = currentStudySelection() || selectNextQuestion();
   if (!selected) {
     // Safety net: if there are still unmastered KPs in the current batch,
     // they may be stuck at a level where all questions have sufficient streak.
@@ -113,6 +137,7 @@ function renderStudy() {
   data.currentQuestion = selected.question;
   const q = selected.question;
   const kp = selected.kp;
+  if (q) q._answered = false;   // 新选出 / 复用的题，进入"未作答"状态
 
   // Reset UI
   document.getElementById('optionsList').innerHTML = '';
@@ -1502,14 +1527,17 @@ function reportBadQuestion() {
 }
 
 function showAnswerCorrectionPanel(q, kp) {
-  // 撤销之前的错误惩罚（如果有的话）
-  if (q._preWrongWeight !== undefined) {
+  // 只有刚才答错了才有惩罚可撤销（_preWrongWeight 只在判错时写）；
+  // 答对后点「答案有误」只改答案键，不能再记一次答对
+  const wasWrong = q._preWrongWeight !== undefined;
+  if (wasWrong) {
     proj().stats.count--;
     proj().stats.attempts--;
     kp.weight = q._preWrongWeight;
     delete q._preWrongWeight;
   }
   delete q._userChoice;
+  q._correctingAfterWrong = wasWrong;
 
   // 共用选项题：逐小题改答案
   if (isSharedGroup(q)) { showSharedCorrectionPanel(q, kp); return; }
@@ -1540,15 +1568,28 @@ function showAnswerCorrectionPanel(q, kp) {
   document.getElementById('selfAssess').className = 'self-assess';
 }
 
+// 纠错选完正确答案后要不要补记一次答对：只有打开面板前是答错的（_correctingAfterWrong）才补记；
+// 答对的题只改答案键，不重复计分
+function consumeCorrectionCredit(q) {
+  if (!q || !q._correctingAfterWrong) return false;
+  delete q._correctingAfterWrong;
+  return true;
+}
+
 function applyAnswerCorrection(q, kp, correctContent) {
   // 真正修正答案键
   q.answer = correctContent;
-  // 预设 streak 使 processAnswer(true) 恰好达到连对要求
-  q.streak = getReq(kp) - 1;
-  processAnswer(true, false, 'full');
+  if (consumeCorrectionCredit(q)) {
+    // 预设 streak 使 processAnswer(true) 恰好达到连对要求
+    q.streak = getReq(kp) - 1;
+    processAnswer(true, false, 'full');
+    toast('已修正答案键并记为答对，感谢反馈', 'success');
+  } else {
+    // 刚才已经判对并记过账：只改答案键，不重复计分
+    toast('已修正答案键，感谢反馈', 'success');
+  }
   saveData(data);
   updateTopBar();
-  toast('已修正答案键并记为答对，感谢反馈', 'success');
   nextQuestion();
 }
 
@@ -1576,7 +1617,7 @@ function showSharedCorrectionPanel(q, kp) {
       `</select></div>`;
   });
   html += `<div class="btn-row" style="margin-top:10px;">
-      <button class="btn btn-primary" onclick="applySharedCorrection()">保存并记为答对</button>
+      <button class="btn btn-primary" onclick="applySharedCorrection()">${q._correctingAfterWrong ? '保存并记为答对' : '保存修改'}</button>
       <button class="btn btn-ghost" onclick="nextQuestion()">跳过这题</button>
     </div>`;
   optList.innerHTML = html;
@@ -1593,11 +1634,15 @@ function applySharedCorrection() {
     if (el && el.value) s.answer = el.value;
   });
   q.answer = sharedAnswerString(q);
-  q.streak = getReq(kp) - 1;
-  processAnswer(true, false, 'full');
+  if (consumeCorrectionCredit(q)) {
+    q.streak = getReq(kp) - 1;
+    processAnswer(true, false, 'full');
+    toast('已修正各小题答案并记为答对，感谢反馈', 'success');
+  } else {
+    toast('已修正各小题答案，感谢反馈', 'success');
+  }
   saveData(data);
   updateTopBar();
-  toast('已修正各小题答案并记为答对，感谢反馈', 'success');
   nextQuestion();
 }
 
@@ -1669,6 +1714,7 @@ function nextQuestion() {
     q._pendingSelfAssess = false;
     processAnswer(false, false);
   }
+  data.currentQuestion = null;   // 明确要换下一题，不让 renderStudy 复用刚才那道
   renderStudy();
 }
 

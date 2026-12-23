@@ -386,6 +386,12 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
 .drill-title { font-size: .92rem; font-weight: 600; margin-bottom: 4px; }
 .drill-meta { font-size: .78rem; color: var(--text-muted); }
 .drill-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+/* 练习组收藏夹 */
+.drill-fav-btn.fav-on { color: var(--warning); border-color: var(--warning); font-weight: 600; }
+.fav-item { border-left-color: var(--warning); }
+.fav-card { max-width: 520px; }
+.fav-pick-row { padding: 7px 4px; }
+#favListBox { margin-bottom: 4px; }
 .drill-bar { height: 6px; margin-top: 8px; }
 #drillActions { justify-content: flex-end; }
 .drill-pos-retry { color: var(--warning); font-weight: 600; }
@@ -633,6 +639,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
     <div class="btn-row" style="margin-bottom:14px;">
       <button class="btn btn-primary" onclick="openPaperPanel()" title="从多个练习组里随机抽题拼一份卷子，交卷后算总分">🎲 随机组卷</button>
     </div>
+    <div id="favListBox"></div>
     <div id="drillList"></div>
   </div>
 
@@ -1067,18 +1074,35 @@ function imageMimeByName(name) {
 // ──────────────────────────────────────
 // 1.6 多选题 / 共用选项题：判定、答案归一、判分（刷题与练习共用）
 // ──────────────────────────────────────
-// 这道选择题是不是多选：看 multi 标记；老数据没标记时，从答案写法反推
+// 这道选择题是不是多选：有 multi 标记就听标记（false 也算数，不再反推——
+// 选项原文里自带分号（如「5000㎡；2500㎡」）时，靠答案里的分号反推会把单选题误判成多选）；
+// 只有老数据完全没写 multi 字段时，才从答案写法反推
 function isMultiQuestion(q) {
   if (!q || q.type !== 'choice' || q.judge) return false;
-  if (q.multi) return true;
+  if (q.multi === true) return true;
+  if (q.multi === false) return false;
   const a = String(q.answer || '').trim();
+  if (!a) return false;
+  const opts = (q.options || []).map(o => normalizeForMatch(normOptionText(o))).filter(Boolean);
+  // 答案整段就是某一个选项的原文：单选（哪怕选项里带分号）
+  const whole = normalizeForMatch(a);
+  if (opts.some(o => o === whole)) return false;
   const letters = a.replace(/[\s,，、；;．.\-]/g, '').toUpperCase();
   if (/^[A-Z]{2,}$/.test(letters)) {
     const n = (q.options || []).length;
     const idxs = letters.split('').map(l => l.charCodeAt(0) - 65);
     if (idxs.every(i => i >= 0 && i < n) && new Set(idxs).size >= 2) return true;
   }
-  if (a && /[；;]/.test(a) && (q.options || []).length > 1) return true;          // 多个选项原文用；连接
+  // 多个选项原文用；连接：拆开后要能分别对上两个以上不同的选项，才算多选
+  if (/[；;]/.test(a) && opts.length > 1) {
+    const parts = a.split(/[；;]/).map(s => normalizeForMatch(s)).filter(Boolean);
+    const hitIdx = parts.map(p => {
+      const exact = opts.findIndex(o => o === p);
+      if (exact >= 0) return exact;
+      return opts.findIndex(o => o.includes(p) || p.includes(o));
+    });
+    if (parts.length >= 2 && hitIdx.every(i => i >= 0) && new Set(hitIdx).size >= 2) return true;
+  }
   return false;
 }
 
@@ -1669,7 +1693,7 @@ function loadData() {
       if (recovered) {
         // Restore backup to main key so next load succeeds
         localStorage.setItem(STORE_KEY, backupRaw);
-        setTimeout(() => toast('⚠️ 检测到数据异常，已从本地备份恢复上次进度', 'warning'), 800);
+        setTimeout(() => toast('⚠️ 检测到数据异常，已从本地备份恢复上次进度', 'warn'), 800);
         return recovered;
       }
     } catch {}
@@ -1677,10 +1701,37 @@ function loadData() {
   }
 }
 
+// 存盘前剥掉运行态字段：当前题、选项打乱映射、临时作答标记都不进存档
+// （data.currentKP / data.currentQuestion 和题上的 _xxx 字段只在本次打开期间有用）
+function snapshotForSave(d) {
+  const out = Object.assign({}, d);
+  delete out.currentKP;
+  delete out.currentQuestion;
+  out.projects = (d.projects || []).map(p => {
+    const np = Object.assign({}, p);
+    np.kps = (p.kps || []).map(kp => {
+      if (!kp || !kp.questions) return kp;
+      const nq = {};
+      ['choice', 'fill_blank', 'short_answer'].forEach(lvl => {
+        nq[lvl] = (kp.questions[lvl] || []).map(q => {
+          if (!q) return q;
+          const c = {};
+          Object.keys(q).forEach(k => { if (k.charAt(0) !== '_') c[k] = q[k]; });
+          return c;
+        });
+      });
+      return Object.assign({}, kp, { questions: nq });
+    });
+    return np;
+  });
+  return out;
+}
+
 function saveData(d) {
   d._savedAt = Date.now();
+  const snap = snapshotForSave(d);
   let json = '';
-  try { json = JSON.stringify(d); } catch(e) { toast('数据序列化失败，请重试', 'error'); return; }
+  try { json = JSON.stringify(snap); } catch(e) { toast('数据序列化失败，请重试', 'error'); return; }
   // localStorage 只当快速启动缓存；写满后不再反复弹窗，交给 IndexedDB
   if (!_lsDisabled) {
     try {
@@ -1690,10 +1741,25 @@ function saveData(d) {
       localStorage.setItem(STORE_KEY, json);
     } catch(e) {
       _lsDisabled = true;
-      toast('localStorage 已满，后续进度自动存到 IndexedDB（容量更大）', 'warning');
+      toast('localStorage 已满，后续进度自动存到 IndexedDB（容量更大）', 'warn');
     }
   }
-  idbPut('kv', 'main', d).catch(e => {
+  scheduleIdbSave(snap);
+}
+
+// IndexedDB 写入做个轻量防抖：连续答题/切题时只在停顿后写一次，页面隐藏时立刻补写（见 15-boot）
+function scheduleIdbSave(snap) {
+  _idbPendingSnap = snap;
+  if (_idbSaveTimer) clearTimeout(_idbSaveTimer);
+  _idbSaveTimer = setTimeout(flushIdbSave, 300);
+}
+
+function flushIdbSave() {
+  if (_idbSaveTimer) { clearTimeout(_idbSaveTimer); _idbSaveTimer = null; }
+  const snap = _idbPendingSnap;
+  _idbPendingSnap = null;
+  if (!snap) return;
+  idbPut('kv', 'main', snap).catch(e => {
     if (_idbWarned) return;
     _idbWarned = true;
     console.error('IndexedDB 保存失败', e);
@@ -1738,6 +1804,7 @@ let _dbPromise = null;
 let _lsDisabled = false;
 let _idbWarned = false;
 let _idbSaveTimer = null;
+let _idbPendingSnap = null;
 
 function openAppDB() {
   if (_dbPromise) return _dbPromise;
@@ -1812,7 +1879,7 @@ async function loadDataAsync() {
     }
     if (local && local.projects && local.projects.length) {
       local._savedAt = local._savedAt || Date.now();
-      await idbPut('kv', 'main', local);
+      await idbPut('kv', 'main', snapshotForSave(local));
     }
     return local;
   } catch (e) {
@@ -1846,8 +1913,9 @@ const FORGOT_WEIGHT = 80;  // "我忘了"的权重惩罚（vs 答错 +50）
 const DEFAULT_REVIEW_DAYS = 2;  // 默认复习间隔（天），已掌握的知识点超期后自动回到简答
 
 // 只算"有答案、能判分"的题目：导入题库时没给出答案的题先挂着，不参与刷题
+// 题组式完型填空在刷题页没有作答界面（只在练习组、模拟考里支持），不进刷题池
 function answerableQs(qs) {
-  return (qs || []).filter(q => !q.needsAnswer);
+  return (qs || []).filter(q => !q.needsAnswer && !isClozeGroup(q));
 }
 
 // 整个知识点一道能判分的题都没有 → 挂起，不进刷题、不挡批次
@@ -1893,6 +1961,16 @@ function previousLevelOf(kp, level) {
   const order = getLevelOrder(kp);
   const idx = order.indexOf(level);
   return idx > 0 ? order[idx - 1] : null;
+}
+
+// 把某知识点当前等级的题分三堆：能直接选的（还差连对且不在冷却池）/ 还差连对但在冷却池 / 全部达标
+function classifyLevelQuestions(qs, req, pool) {
+  const fresh = [], cooling = [];
+  (qs || []).forEach(q => {
+    if ((q.streak || 0) >= req) return;
+    if (pool && pool.includes(q.id)) cooling.push(q); else fresh.push(q);
+  });
+  return { fresh, cooling, done: fresh.length === 0 && cooling.length === 0 };
 }
 
 function selectNextQuestion() {
@@ -1958,8 +2036,12 @@ function selectNextQuestion() {
   available.forEach(kp => { if (normalizeCurrentLevel(kp)) levelFixed = true; });
   if (levelFixed) saveData(data);
 
-  // Step 1: collect all unanswered candidates (prefer not in cooling pool)
-  let candidates = [];
+  // Step 1: collect all candidates that can be picked right now
+  //   当前等级的题分三种：可直接选（还差连对、不在冷却池）/ 还差连对但都在冷却池 / 已达标（连对够了）。
+  //   只有"已达标"才能给空候选（交给 renderStudy 晋级）；
+  //   "都在冷却池"先让给别的知识点，全批都只剩冷却题时才走 Step 2 放松冷却池，不能当成已经做完
+  const candidates = [];
+  const coolWait = [];
   for (const kp of available) {
     let qs = answerableQs(kp.questions[kp.currentLevel]);
     if (!qs || qs.length === 0) { candidates.push({ kp, question: null }); continue; }
@@ -1968,35 +2050,15 @@ function selectNextQuestion() {
       qs = qs.filter(q => !q.understandOnly);
       if (qs.length === 0) { candidates.push({ kp, question: null }); continue; }
     }
-    let kpHasCandidate = false;
-    for (const q of qs) {
-      if ((q.streak || 0) >= getReq(kp)) continue;
-      if (!proj().coolingPool.includes(q.id)) {
-        candidates.push({ kp, question: q });
-        kpHasCandidate = true;
-      }
-    }
-    // All questions at this level have reached required streak — auto-promote
-    if (!kpHasCandidate) { candidates.push({ kp, question: null }); }
+    const c = classifyLevelQuestions(qs, getReq(kp), proj().coolingPool);
+    if (c.done) { candidates.push({ kp, question: null }); continue; }
+    c.fresh.forEach(q => candidates.push({ kp, question: q }));
+    if (!c.fresh.length) coolWait.push({ kp, cooling: c.cooling });
   }
 
-  // Step 2: relax cooling pool if all candidates were hidden
-  if (candidates.length === 0) {
-    for (const kp of available) {
-      let qs = answerableQs(kp.questions[kp.currentLevel]);
-      if (qs.length === 0) continue;
-      if (kp.currentLevel === 'short_answer') {
-        qs = qs.filter(q => !q.understandOnly);
-        if (qs.length === 0) continue;
-      }
-      let kpHasCandidate = false;
-      for (const q of qs) {
-        if ((q.streak || 0) >= getReq(kp)) continue;
-        candidates.push({ kp, question: q });
-        kpHasCandidate = true;
-      }
-      if (!kpHasCandidate) { candidates.push({ kp, question: null }); }
-    }
+  // Step 2: 全批都只剩冷却中的题（没有可直接选的题、也没有达标空位）→ 放松冷却池，把冷却中的题放出来
+  if (candidates.length === 0 && coolWait.length > 0) {
+    coolWait.forEach(item => item.cooling.forEach(q => candidates.push({ kp: item.kp, question: q })));
   }
 
   if (candidates.length === 0) return null;
@@ -2054,6 +2116,7 @@ function processAnswer(isCorrect, isForgot, tier) {
   const kp = data.currentKP;
   const q = data.currentQuestion;
   if (!kp || !q) return;
+  q._answered = true;   // 本次打开期间这道题已判过：切页回来不把它当成没答过再显示
   ensureToday(proj());
 
   const t = tier || (isCorrect ? 'full' : 'wrong');
@@ -2277,7 +2340,7 @@ const SYSTEM_PROMPT = `你是记忆刷题系统的出题器。用户每次只给
 
 ## 干扰项
 - 优先用我给出的其他知识点主题里真实存在的概念做干扰项；不够时用同一学科、同一颗粒度的真实概念。
-- 禁止跨学科硬凑（例如遥感题里出现地图投影参数、属性表字段）。
+- 禁止跨学科硬凑（不要把别的学科才用到的参数、字段塞进干扰项）。
 - 干扰项与正确项同类同粒度，不能一眼排除；选项之间互斥、不重复。
 - 不要在题干或解析里用 ABCD 指代选项。
 
@@ -3155,8 +3218,8 @@ data.currentQuestion = null;
 
 function getMasteredCount() {
   const p = proj();
-  // 练习组（drill）没有"掌握"这一说，不计入
-  return p.kps.filter(kp => !kp.hidden && !kp.drill && kp.currentLevel === 'mastered').length;
+  // 练习组（drill）没有"掌握"这一说，不计入；待补答案挂起的不算已掌握
+  return p.kps.filter(kp => !kp.hidden && !kp.drill && !isPendingKP(kp) && kp.currentLevel === 'mastered').length;
 }
 
 function getTotalActive() {
@@ -3164,32 +3227,59 @@ function getTotalActive() {
   return proj().kps.filter(kp => !kp.hidden && !kp.drill && !isPendingKP(kp)).length;
 }
 
+// 顶栏进度区的显示口径（纯函数，方便回归测试）
+// 只在「刷题」页、且项目里真有刷题知识点（非练习组、未隐藏、非待补答案挂起）时显示；
+// 练习组的进度在练习页每组的「已作答 / 已掌握」里看，不进顶栏。
+// 单批次：进度条上的 x/y 就是全项目总进度，下面只留上次日期，不再重复写一遍；
+// 多批次：进度条是当前批次，下面补「总进度 x/y」。分母为 0 时整块隐藏，不显示 0/0。
+function topBarProgressModel(p, activeTab) {
+  const onStudy = !activeTab || activeTab === 'study';
+  const source = ((p && p.kps) || []).filter(k => !k.hidden && !k.drill && !isPendingKP(k));
+  const totalActive = source.length;
+  if (!onStudy || totalActive === 0) return { show: false, text: '', fillPct: 0, subText: '' };
+  const activeBatch = (p && p.activeBatch) || 1;
+  const batchKPs = source.filter(k => (k.batch || 1) === activeBatch);
+  const batchMastered = batchKPs.filter(k => k.currentLevel === 'mastered').length;
+  const batchTotal = batchKPs.length;
+  const maxBatch = Math.max(...source.map(k => k.batch || 1), 1);
+  const totalMastered = source.filter(k => k.currentLevel === 'mastered').length;
+  const batchLabel = maxBatch > 1 ? `第${activeBatch}/${maxBatch}批` : '';
+  const text = batchTotal > 0
+    ? `${batchLabel} ${batchMastered}/${batchTotal}`.trim()
+    : `${batchLabel} ${totalMastered}/${totalActive}`.trim();
+  const fillPct = batchTotal > 0 ? (batchMastered / batchTotal) * 100 : (totalMastered / totalActive) * 100;
+  const datePart = p && p.lastActiveAt ? '上次 ' + (new Date(p.lastActiveAt).getMonth() + 1) + '月' + new Date(p.lastActiveAt).getDate() + '日' : '';
+  const subText = maxBatch > 1
+    ? `总进度 ${totalMastered}/${totalActive}` + (datePart ? ' · ' + datePart : '')
+    : datePart;
+  return { show: true, text, fillPct, subText };
+}
+
 function updateTopBar() {
   // 考试进行中，顶部栏改为显示当前这场考试的数据，避免和项目历史进度混淆
-  if (typeof renderExamTopBar === 'function' && renderExamTopBar()) return;
+  const center = document.querySelector('.topbar-center');
+  if (typeof renderExamTopBar === 'function' && renderExamTopBar()) {
+    if (center) center.style.display = '';
+    return;
+  }
   const todayLbl = document.getElementById('todayLabel');
   const accLbl = document.getElementById('accuracyLabel');
   if (todayLbl) todayLbl.textContent = '今日已刷';
   if (accLbl) accLbl.textContent = '正确率';
   const p = proj();
-  const activeBatch = p.activeBatch || 1;
-  // Current batch progress (primary bar)
-  // 练习组（drill）不进这条：它们没有"掌握"这一说，混进来会让分母永远清不掉
-  const batchSource = p.kps.filter(k => !k.hidden && !k.drill);
-  const batchKPs = batchSource.filter(k => (k.batch || 1) === activeBatch);
-  const batchMastered = batchKPs.filter(k => k.currentLevel === 'mastered').length;
-  const batchTotal = batchKPs.length;
-  const maxBatch = Math.max(...batchSource.map(k => k.batch || 1), 1);
-  const batchLabel = maxBatch > 1 ? `第${activeBatch}/${maxBatch}批` : '';
-  document.getElementById('progressText').textContent = batchTotal > 0 ? `${batchLabel} ${batchMastered}/${batchTotal}` : '0/0';
-  document.getElementById('progressFill').style.width = batchTotal > 0 ? `${(batchMastered / batchTotal) * 100}%` : '0%';
-  // Overall progress as secondary text
-  const totalMastered = getMasteredCount();
-  const totalActive = getTotalActive();
-  const la = document.getElementById('lastActive');
-  if (la) {
-    la.style.display = '';
-    la.textContent = `总进度 ${totalMastered}/${totalActive}${p.lastActiveAt ? ' · 上次 ' + (new Date(p.lastActiveAt).getMonth()+1) + '月' + new Date(p.lastActiveAt).getDate() + '日' : ''}`;
+  // 进度区只在「刷题」页出现；练习 / 题库 / 设置页隐藏，练习组进度在练习页各组名下看
+  const tabBtn = document.querySelector('.tab-btn.active');
+  const activeTab = tabBtn && tabBtn.dataset ? tabBtn.dataset.tab : 'study';
+  const model = topBarProgressModel(p, activeTab);
+  if (center) center.style.display = model.show ? '' : 'none';
+  if (model.show) {
+    document.getElementById('progressText').textContent = model.text;
+    document.getElementById('progressFill').style.width = model.fillPct + '%';
+    const la = document.getElementById('lastActive');
+    if (la) {
+      la.style.display = model.subText ? '' : 'none';
+      la.textContent = model.subText;
+    }
   }
   const stats = proj().stats || {};
   document.getElementById('todayCount').textContent = stats.today === todayKey() ? (stats.count || 0) : 0;
@@ -3245,6 +3335,30 @@ function renderEmptyState() {
   }
 }
 
+// 切页 / 重绘时继续显示正在做的那道题：不重新抽题、不往冷却池里塞东西
+// （答完点「下一题」会先把 data.currentQuestion 清空，再重新抽）
+function currentStudySelection() {
+  const p = proj();
+  const kpId = data.currentKP && data.currentKP.id;
+  const qId = data.currentQuestion && data.currentQuestion.id;
+  if (!kpId || !qId) return null;
+  if (studyMode === 'understand') return null;
+  const kp = (p.kps || []).find(k => k.id === kpId);
+  if (!kp || kp.hidden || kp.drill || kp.currentLevel === 'mastered' || isPendingKP(kp)) return null;
+  const activeBatch = p.activeBatch || 1;
+  if (studyMode === 'normal' && !p.reviewMode && (kp.batch || 1) !== activeBatch) return null;
+  if (studyMode === 'wrongbook') {
+    if (!kp.inWrongBook) return null;
+    if (wrongbookSub === 'mastered') { if (!((kp.wrongCycles || 0) > 0)) return null; }
+    else if (kp.wrongCycles) return null;
+  }
+  const qs = answerableQs(kp.questions[kp.currentLevel]);
+  const q = qs.find(x => x.id === qId);
+  if (!q || q._answered) return null;   // 已经判过分的题不再原地重显（否则切页回来像没答过）
+  if (kp.currentLevel === 'short_answer' && q.understandOnly) return null;
+  return { kp, question: q };
+}
+
 function renderStudy() {
   renderEmptyState();
   updateTopBar();
@@ -3287,7 +3401,7 @@ function renderStudy() {
   empty.style.display = 'none'; done.style.display = 'none';
   card.style.display = '';
 
-  const selected = selectNextQuestion();
+  const selected = currentStudySelection() || selectNextQuestion();
   if (!selected) {
     // Safety net: if there are still unmastered KPs in the current batch,
     // they may be stuck at a level where all questions have sufficient streak.
@@ -3315,6 +3429,7 @@ function renderStudy() {
   data.currentQuestion = selected.question;
   const q = selected.question;
   const kp = selected.kp;
+  if (q) q._answered = false;   // 新选出 / 复用的题，进入"未作答"状态
 
   // Reset UI
   document.getElementById('optionsList').innerHTML = '';
@@ -4704,14 +4819,17 @@ function reportBadQuestion() {
 }
 
 function showAnswerCorrectionPanel(q, kp) {
-  // 撤销之前的错误惩罚（如果有的话）
-  if (q._preWrongWeight !== undefined) {
+  // 只有刚才答错了才有惩罚可撤销（_preWrongWeight 只在判错时写）；
+  // 答对后点「答案有误」只改答案键，不能再记一次答对
+  const wasWrong = q._preWrongWeight !== undefined;
+  if (wasWrong) {
     proj().stats.count--;
     proj().stats.attempts--;
     kp.weight = q._preWrongWeight;
     delete q._preWrongWeight;
   }
   delete q._userChoice;
+  q._correctingAfterWrong = wasWrong;
 
   // 共用选项题：逐小题改答案
   if (isSharedGroup(q)) { showSharedCorrectionPanel(q, kp); return; }
@@ -4742,15 +4860,28 @@ function showAnswerCorrectionPanel(q, kp) {
   document.getElementById('selfAssess').className = 'self-assess';
 }
 
+// 纠错选完正确答案后要不要补记一次答对：只有打开面板前是答错的（_correctingAfterWrong）才补记；
+// 答对的题只改答案键，不重复计分
+function consumeCorrectionCredit(q) {
+  if (!q || !q._correctingAfterWrong) return false;
+  delete q._correctingAfterWrong;
+  return true;
+}
+
 function applyAnswerCorrection(q, kp, correctContent) {
   // 真正修正答案键
   q.answer = correctContent;
-  // 预设 streak 使 processAnswer(true) 恰好达到连对要求
-  q.streak = getReq(kp) - 1;
-  processAnswer(true, false, 'full');
+  if (consumeCorrectionCredit(q)) {
+    // 预设 streak 使 processAnswer(true) 恰好达到连对要求
+    q.streak = getReq(kp) - 1;
+    processAnswer(true, false, 'full');
+    toast('已修正答案键并记为答对，感谢反馈', 'success');
+  } else {
+    // 刚才已经判对并记过账：只改答案键，不重复计分
+    toast('已修正答案键，感谢反馈', 'success');
+  }
   saveData(data);
   updateTopBar();
-  toast('已修正答案键并记为答对，感谢反馈', 'success');
   nextQuestion();
 }
 
@@ -4778,7 +4909,7 @@ function showSharedCorrectionPanel(q, kp) {
       `</select></div>`;
   });
   html += `<div class="btn-row" style="margin-top:10px;">
-      <button class="btn btn-primary" onclick="applySharedCorrection()">保存并记为答对</button>
+      <button class="btn btn-primary" onclick="applySharedCorrection()">${q._correctingAfterWrong ? '保存并记为答对' : '保存修改'}</button>
       <button class="btn btn-ghost" onclick="nextQuestion()">跳过这题</button>
     </div>`;
   optList.innerHTML = html;
@@ -4795,11 +4926,15 @@ function applySharedCorrection() {
     if (el && el.value) s.answer = el.value;
   });
   q.answer = sharedAnswerString(q);
-  q.streak = getReq(kp) - 1;
-  processAnswer(true, false, 'full');
+  if (consumeCorrectionCredit(q)) {
+    q.streak = getReq(kp) - 1;
+    processAnswer(true, false, 'full');
+    toast('已修正各小题答案并记为答对，感谢反馈', 'success');
+  } else {
+    toast('已修正各小题答案，感谢反馈', 'success');
+  }
   saveData(data);
   updateTopBar();
-  toast('已修正各小题答案并记为答对，感谢反馈', 'success');
   nextQuestion();
 }
 
@@ -4871,6 +5006,7 @@ function nextQuestion() {
     q._pendingSelfAssess = false;
     processAnswer(false, false);
   }
+  data.currentQuestion = null;   // 明确要换下一题，不让 renderStudy 复用刚才那道
   renderStudy();
 }
 
@@ -5003,7 +5139,13 @@ function deleteKP(kpId) {
 
   // 进度与正在进行的练习
   drillDropProgress(kpId);
-  if (typeof drillState !== 'undefined' && drillState && drillState.kpId === kpId) exitDrill();
+  if (typeof favRemoveKpRefs === 'function') favRemoveKpRefs(p, kpId);
+  if (typeof drillState !== 'undefined' && drillState && typeof drillActiveUsesKp === 'function' && drillActiveUsesKp(kpId)) {
+    drillState = null;
+    document.getElementById('drillCard').style.display = 'none';
+    document.getElementById('drillDone').style.display = 'none';
+    document.getElementById('drillListCard').style.display = '';
+  }
   if (typeof examState !== 'undefined' && examState && examState.kpId === kpId) {
     if (examState.timer) clearInterval(examState.timer);
     examState = null;
@@ -5996,8 +6138,24 @@ function mergeProjectInto(target, srcProject) {
   if (!target.kps) target.kps = [];
   const byId = new Map(target.kps.map(k => [k.id, k]));
   const byKey = new Map(target.kps.map(k => [kpMatchKey(k.content), k]));
+  const refMap = {};   // 来源 "kpId|qId" → 目标 {kpId, qId}，收藏夹合并时按它对上题
+  const normText = s => String(s || '').replace(/\s+/g, '');
+  const mapQRefs = (srcKp, srcKpKey, localKp) => {
+    ['choice', 'fill_blank', 'short_answer'].forEach(t => {
+      const sqs = (srcKp.questions && srcKp.questions[t]) || [];
+      const lqs = (localKp.questions && localKp.questions[t]) || [];
+      const byQid = new Map(lqs.filter(q => q && q.id).map(q => [q.id, q]));
+      sqs.forEach(sq => {
+        if (!sq || !sq.id) return;
+        let lq = byQid.get(sq.id);
+        if (!lq) lq = lqs.find(x => x && x.text !== undefined && normText(x.text) === normText(sq.text));
+        if (lq && lq.id) refMap[srcKpKey + '|' + sq.id] = { kpId: localKp.id, qId: lq.id };
+      });
+    });
+  };
   let added = 0, updated = 0;
   (srcProject.kps || []).forEach(srcKp => {
+    const origKpId = srcKp.id;
     const local = byId.get(srcKp.id) || byKey.get(kpMatchKey(srcKp.content));
     if (!local) {
       if (!srcKp.id || byId.has(srcKp.id)) srcKp.id = uid();
@@ -6007,9 +6165,11 @@ function mergeProjectInto(target, srcProject) {
       target.kps.push(srcKp);
       byId.set(srcKp.id, srcKp);
       byKey.set(kpMatchKey(srcKp.content), srcKp);
+      mapQRefs(srcKp, origKpId || srcKp.id, srcKp);
       added++;
       return;
     }
+    mapQRefs(srcKp, origKpId || local.id, local);
     mergeProgressItem(local, {
       level: srcKp.currentLevel || 'choice',
       peak: srcKp._peakLevel || null,
@@ -6023,6 +6183,8 @@ function mergeProjectInto(target, srcProject) {
     });
     updated++;
   });
+  // 收藏夹：按夹名并入，只收能对上题的引用
+  if (typeof favMergeFromProject === 'function') favMergeFromProject(target, srcProject, refMap);
   return { added, updated };
 }
 
@@ -6212,6 +6374,7 @@ function clearAll() {
   });
   if (cleaned) saveImageBank();
   p.kps = [];
+  if (typeof favFolders === 'function') p.favoriteFolders = [];
   p.coolingPool = [];
   p.lastKilled = null;
   p._celebrated = false;
@@ -6351,7 +6514,7 @@ function switchTab(name) {
       if (examState.submitted) showExamResultCard();
       else { showExamCard(); renderExamQuestion(); }
     }
-    else if (drillState && drillKp()) { if (drillState.finished) showDrillDone(); else { showDrillCard(); renderDrillQuestion(); } }
+    else if (drillState && (typeof drillSourceOk === 'function' ? drillSourceOk() : drillKp())) { if (drillState.finished) showDrillDone(); else { showDrillCard(); renderDrillQuestion(); } }
     else { drillState = null; document.getElementById('drillCard').style.display = 'none'; document.getElementById('drillDone').style.display = 'none'; document.getElementById('examCard').style.display = 'none'; document.getElementById('examResult').style.display = 'none'; document.getElementById('drillListCard').style.display = ''; renderDrillList(); }
   }
   if (name === 'settings') {
@@ -6362,6 +6525,8 @@ function switchTab(name) {
     document.getElementById('autoProgressCardToggle').checked = settings.autoProgressCard !== false;
     renderStats();
   }
+  // 顶栏进度区只在刷题页显示，切页后立刻刷新显隐
+  if (typeof updateTopBar === 'function') updateTopBar();
 }
 
 function renderStats() {
@@ -6644,7 +6809,7 @@ let drillState = null;   // { kpId, list:[{type,q}], idx, mode, wrongIds:[], ans
 function drillAllQuestions(kp) {
   const out = [];
   ['choice', 'fill_blank', 'short_answer'].forEach(t => {
-    (kp.questions[t] || []).forEach(q => out.push({ type: t, q }));
+    (kp.questions[t] || []).forEach(q => out.push({ type: t, q, kpId: kp.id }));
   });
   out.sort((a, b) => {
     const oa = (a.q.order === undefined ? 9999 : a.q.order);
@@ -6675,11 +6840,19 @@ function drillGroupStats(kp) {
   return { total: all.length, pending, wrong, partial, tried: seen, seen, mastered, untried, rounds: kp.drillRounds || 0 };
 }
 
+// 练习组整体进度文案：列表里和做题时的题头共用，口径一致
+function drillGroupProgressText(kp) {
+  const s = drillGroupStats(kp);
+  const answerableTotal = Math.max(0, s.total - s.pending);
+  return `已作答 ${s.seen}/${answerableTotal}（完成首轮） · 已掌握 ${s.mastered}/${answerableTotal}（全对达标）`;
+}
+
 // ── 列表 ──
 function renderDrillList() {
   const box = document.getElementById('drillList');
   if (!box) return;
   renderPaperHist();
+  if (typeof renderFavList === 'function') renderFavList();
   const groups = drillGroups();
   if (groups.length === 0) {
     box.innerHTML = `<p style="text-align:center;color:var(--text-muted);padding:24px;">还没有练习组。<br>到「题库」页用「📥 导入已有题目」导入后，这里就会出现。</p>`;
@@ -6755,6 +6928,12 @@ function drillSessionKey(kpId, mode) {
   return String(kpId) + '|' + (mode || 'seq');
 }
 
+// 一轮练习的来源：练习组用 kpId；收藏夹用 'fav:夹id'，避免和 kpId 撞键
+function drillSessionSource(st) {
+  if (!st) return '';
+  return st.folderId ? ('fav:' + st.folderId) : st.kpId;
+}
+
 function drillSavedSession(kpId, mode) {
   return drillSessionMap()[drillSessionKey(kpId, mode)] || null;
 }
@@ -6763,9 +6942,10 @@ function drillSavedSession(kpId, mode) {
 function drillSessionSnapshot(st) {
   if (!st || !Array.isArray(st.list) || !st.list.length) return null;
   return {
-    kpId: st.kpId,
+    kpId: st.kpId || null,
+    folderId: st.folderId || null,
     mode: st.mode || 'seq',
-    ids: st.list.map(x => ({ id: x.q && x.q.id, type: x.type, retry: !!x.retry, orig: x.orig })),
+    ids: st.list.map(x => ({ id: x.q && x.q.id, kpId: (x && x.kpId) || st.kpId || null, type: x.type, retry: !!x.retry, orig: x.orig })),
     idx: st.idx || 0,
     answered: !!st.answered,
     covered: (st.covered || []).slice(),
@@ -6793,24 +6973,45 @@ function drillSnapProgress(snap) {
 }
 
 // 存档 → 可继续的练习状态；题目对不上（重新导入过、题被删）就返回 null
-function drillSessionRestore(snap, kp) {
-  if (!snap || !kp || !Array.isArray(snap.ids) || !snap.ids.length) return null;
-  const byId = new Map();
-  ['choice', 'fill_blank', 'short_answer'].forEach(t => {
-    (kp.questions[t] || []).forEach(q => { if (q && q.id) byId.set(q.id, { type: t, q }); });
+// 练习组：传 kp（老格式也兼容）；收藏夹：传 snap.folderId + 项目全部 kps（kpList）
+function drillSessionRestore(snap, kp, kpList) {
+  if (!snap || !Array.isArray(snap.ids) || !snap.ids.length) return null;
+  const isFolder = !!snap.folderId;
+  const pool = isFolder ? (Array.isArray(kpList) ? kpList : []) : (kp ? [kp] : []);
+  if (!pool.length) return null;
+  const byKey = new Map();
+  const byQid = new Map();
+  pool.forEach(k => {
+    if (!k || !k.questions) return;
+    ['choice', 'fill_blank', 'short_answer'].forEach(t => {
+      (k.questions[t] || []).forEach(q => {
+        if (!q || !q.id) return;
+        const hit = { kpId: k.id, type: t, q };
+        byKey.set(k.id + '|' + q.id, hit);
+        if (!byQid.has(q.id)) byQid.set(q.id, hit);
+      });
+    });
   });
   const list = [];
   for (let i = 0; i < snap.ids.length; i++) {
     const it = snap.ids[i] || {};
-    const hit = byId.get(it.id);
+    let hit = null;
+    if (isFolder) {
+      const kpId = it.kpId || snap.kpId || '';
+      hit = kpId ? byKey.get(kpId + '|' + it.id) : null;
+      if (!hit) hit = byQid.get(it.id) || null;
+    } else {
+      hit = byKey.get(kp.id + '|' + it.id) || null;
+    }
     if (!hit) return null;
-    list.push({ type: hit.type, q: hit.q, retry: !!it.retry, orig: typeof it.orig === 'number' ? it.orig : i });
+    list.push({ type: hit.type, q: hit.q, kpId: hit.kpId, retry: !!it.retry, orig: typeof it.orig === 'number' ? it.orig : i });
   }
   const last = list.length - 1;
   const rawIdx = Math.max(0, Math.min(Number(snap.idx) || 0, last));
   const startIdx = snap.answered ? Math.min(rawIdx + 1, last) : rawIdx;
   return {
-    kpId: kp.id,
+    kpId: isFolder ? null : kp.id,
+    folderId: isFolder ? snap.folderId : null,
     mode: snap.mode || 'seq',
     list,
     idx: startIdx,
@@ -6830,7 +7031,7 @@ function drillSaveProgress(persist) {
   if (!st) return;
   const snap = drillSessionSnapshot(st);
   if (!snap) return;
-  drillSessionMap()[drillSessionKey(st.kpId, st.mode)] = snap;
+  drillSessionMap()[drillSessionKey(drillSessionSource(st), st.mode)] = snap;
   if (persist !== false) saveData(data);
 }
 
@@ -6847,8 +7048,8 @@ function drillHasProgress(st) {
   return st.idx > 0 || !!st.answered || (st.wrongIds || []).length > 0 || (st.partialIds || []).length > 0;
 }
 
-function startDrill(kpId, mode, opts) {
-  // 从模拟作业切回练习：先把卷面收掉
+// 从模拟作业/试卷切回练习：先把卷面收掉
+function closeExamForDrill() {
   if (examState) {
     if (examState.timer) clearInterval(examState.timer);
     examState = null;
@@ -6857,6 +7058,10 @@ function startDrill(kpId, mode, opts) {
     if (ec) ec.style.display = 'none';
     if (er) er.style.display = 'none';
   }
+}
+
+function startDrill(kpId, mode, opts) {
+  closeExamForDrill();
   const kp = proj().kps.find(k => k.id === kpId);
   if (!kp) return;
   const m = mode || 'seq';
@@ -6894,12 +7099,93 @@ function startDrill(kpId, mode, opts) {
   renderDrillQuestion();
 }
 
+// 收藏夹里能练的题：解析引用、去掉待补答案的题；每题带着自己原来的练习组 id（图片回退、存档要用）
+function drillFolderList(folderId) {
+  const p = proj();
+  const folder = favFolders(p).find(f => f.id === folderId);
+  if (!folder) return null;
+  return favResolveItems(p, folder)
+    .filter(it => it.q && !it.q.needsAnswer)
+    .map(it => ({ type: it.type, q: it.q, kpId: it.kpId }));
+}
+
+// 存档里的题目是否和这个夹当前能练的题完全一致（夹内增删过题就作废旧存档）
+function drillFolderSnapMatches(snap, folder, p) {
+  if (!snap || !folder || !Array.isArray(folder.items) || !Array.isArray(snap.ids)) return false;
+  // 有项目数据时按「夹里能练的题」全集比对：加了新题也算夹内容变了
+  if (p && typeof favResolveItems === 'function') {
+    const cur = favResolveItems(p, folder).filter(x => x.q && !x.q.needsAnswer);
+    const curKeys = new Set(cur.map(x => x.kpId + '|' + x.q.id));
+    const curByQ = new Map();
+    cur.forEach(x => { if (!curByQ.has(x.q.id)) curByQ.set(x.q.id, x.kpId + '|' + x.q.id); });
+    const snapKeys = new Set();
+    for (let i = 0; i < snap.ids.length; i++) {
+      const it = snap.ids[i] || {};
+      const kpId = it.kpId || snap.kpId || '';
+      const k = kpId ? (kpId + '|' + it.id) : (curByQ.get(it.id) || '');
+      if (!k || !curKeys.has(k)) return false;
+      snapKeys.add(k);
+    }
+    return snapKeys.size === curKeys.size;
+  }
+  const cur = new Set(folder.items.map(it => (it && it.kpId) + '|' + (it && it.qId)));
+  const curQ = new Set(folder.items.map(it => it && it.qId));
+  return snap.ids.every(it => {
+    const kpId = it.kpId || snap.kpId || '';
+    if (kpId) return cur.has(kpId + '|' + it.id);
+    return curQ.has(it.id);
+  });
+}
+
+// 收藏夹练习：和练习组同一套引擎，只是来源换成夹、题目跨组
+function startFolderDrill(folderId, mode, opts) {
+  closeExamForDrill();
+  const p = proj();
+  const folder = favFolders(p).find(f => f.id === folderId);
+  if (!folder) return;
+  const m = mode || 'seq';
+  const fresh = !!(opts && opts.fresh);
+  const srcKey = 'fav:' + folderId;
+  if (fresh) drillDropProgress(srcKey, m);
+
+  if (!fresh) {
+    const snap = drillSavedSession(srcKey, m);
+    if (snap) {
+      if (drillFolderSnapMatches(snap, folder, p)) {
+        const resumed = drillSessionRestore(snap, null, p.kps || []);
+        if (resumed) {
+          drillState = resumed;
+          showDrillCard();
+          renderDrillQuestion();
+          return;
+        }
+      }
+      drillDropProgress(srcKey, m);
+    }
+  }
+
+  let list = drillFolderList(folderId) || [];
+  if (m === 'wrong') list = list.filter(x => x.q.lastWrong);
+  if (m === 'weak') list = list.filter(x => x.q.lastWrong || x.q.lastPartial);
+  if (list.length === 0) {
+    toast(m === 'wrong' ? '这个收藏夹里没有错题' : m === 'weak' ? '这个收藏夹里没有没全对的题' : '这个收藏夹里还没有能练的题', 'error');
+    return;
+  }
+  if (m === 'random') shuffle(list);
+  else if (m === 'seq') list = drillSortByTier(list);
+  list.forEach((x, i) => { x.orig = i; });
+  drillState = { folderId, list, idx: 0, mode: m, wrongIds: [], partialIds: [], answered: false, baseCount: list.length, retries: 0, covered: [] };
+  showDrillCard();
+  renderDrillQuestion();
+}
+
 // 清掉这次进度，从第 1 题重来
 function drillRestart() {
   const st = drillState;
   if (!st) return;
-  drillDropProgress(st.kpId, st.mode);
-  startDrill(st.kpId, st.mode, { fresh: true });
+  drillDropProgress(drillSessionSource(st), st.mode);
+  if (st.folderId) startFolderDrill(st.folderId, st.mode, { fresh: true });
+  else startDrill(st.kpId, st.mode, { fresh: true });
 }
 
 function exitDrill() {
@@ -6929,6 +7215,35 @@ function drillKp() {
   return drillState ? proj().kps.find(k => k.id === drillState.kpId) : null;
 }
 
+function drillFolder() {
+  if (!drillState || !drillState.folderId) return null;
+  return (proj().favoriteFolders || []).find(f => f.id === drillState.folderId) || null;
+}
+
+// 当前这一轮的来源还在不在（练习组或收藏夹）
+function drillSourceOk() {
+  if (!drillState) return false;
+  return drillState.folderId ? !!drillFolder() : !!drillKp();
+}
+
+// 当前题目自己所属的练习组（跨组收藏夹里，图片回退等要用原组，不能用虚拟组）
+function drillItemKp(cur, fallback) {
+  if (cur && cur.kpId) {
+    const hit = (proj().kps || []).find(k => k.id === cur.kpId);
+    if (hit) return hit;
+  }
+  return fallback || null;
+}
+
+// 当前练的这一轮有没有用到被删掉的练习组
+function drillActiveUsesKp(kpId) {
+  const st = drillState;
+  if (!st) return false;
+  if (st.kpId === kpId) return true;
+  if (st.folderId) return (st.list || []).some(x => x && x.kpId === kpId);
+  return false;
+}
+
 // 练习也防「记位置」：每道题第一次出现时把选项重排一份视图，
 // 渲染、判分、显示答案都用视图，熟练度仍记在原题上（题库本身一个字都不改）。
 // 视图挂在列表项上：同一题在这一轮里顺序固定，重做那一遍才换新顺序。
@@ -6942,9 +7257,11 @@ function drillViewOf(cur) {
 function renderDrillQuestion() {
   const st = drillState;
   const kp = drillKp();
-  if (!st || !kp) { exitDrill(); return; }
+  const folder = drillFolder();
+  if (!st || (!kp && !folder)) { exitDrill(); return; }
   const cur = st.list[st.idx];
   const q = cur.q;
+  const qKp = drillItemKp(cur, kp);
   const view = drillViewOf(cur);
   const total = st.baseCount || st.list.length;
   const done = (st.covered || []).length;
@@ -6952,20 +7269,30 @@ function renderDrillQuestion() {
   const origNo = (typeof cur.orig === 'number' ? cur.orig : st.idx) + 1;
   const posText = cur.retry ? `↻ 重做 · 原第 ${origNo} 题` : `第 ${origNo} 题`;
   const modeText = st.mode === 'wrong' ? ' · 只练错题' : st.mode === 'random' ? ' · 乱序' : st.mode === 'weak' ? ' · 只练没全对的' : '';
+  const srcTitle = folder ? ('📁 ' + (folder.name || '收藏夹')) : (kp.content || '练习组');
+  const favBtn = (qKp && q.id && typeof favDrillButtonHtml === 'function') ? favDrillButtonHtml(qKp.id, q.id) : '';
+  const progLabel = folder
+    ? `夹内进度：${favFolderProgressText(proj(), folder)}`
+    : `本组进度：${drillGroupProgressText(kp)}`;
+  const progTitle = folder
+    ? '这个收藏夹的整体进度（跨轮累计）：已作答＝做过至少一遍，已掌握＝最近一次全对'
+    : '本组整体进度（跨轮累计）：已作答＝做过至少一遍，已掌握＝最近一次全对';
 
   document.getElementById('drillHead').innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
       <div style="font-size:.82rem;color:var(--text-secondary);">
-        <strong>${escapeHtml(kp.content || '练习组')}</strong>
+        <strong>${escapeHtml(srcTitle)}</strong>
         · <span class="${cur.retry ? 'drill-pos-retry' : ''}">${posText}</span>
         · <span id="drillProgText">本轮进度 ${done}/${total}</span>${modeText}
       </div>
-      <div style="display:flex;gap:6px;flex-shrink:0;">
+      <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;">
+        ${favBtn}
         <button class="btn btn-sm btn-ghost" onclick="drillRestart()" title="清掉这次进度，从第 1 题重新开始">↺ 从头</button>
         <button class="btn btn-sm btn-ghost" onclick="exitDrill()">退出练习</button>
       </div>
     </div>
     <div class="progress-bar drill-bar" id="drillProgBar" title="本轮已过 ${done} 题，共 ${total} 题（答错的题会隔几道插回来重做，不重复占名额）"><div class="progress-fill" id="drillProgFill" style="width:${pct}%"></div></div>
+    <div style="font-size:.78rem;color:var(--text-secondary);margin-top:6px;" id="drillGroupProg" title="${progTitle}">${escapeHtml(progLabel)}</div>
     ${st.resumed ? `<div style="font-size:.78rem;color:var(--text-muted);margin-top:6px;">⏸ 接着上次的进度往下练（上次停在第 ${st.resumeAt} 题）</div>` : ''}`;
 
   const fb = document.getElementById('drillFeedback');
@@ -6976,7 +7303,7 @@ function renderDrillQuestion() {
 
   // 题目主体与模拟作业共用同一套渲染（16-exam.js 的 questionBodyHtml），只是处理函数前缀不同
   if (q.type === 'choice' && (isSharedGroup(q) || isClozeGroup(q))) q._drillSharedPicked = new Array(q.subs.length).fill(-1);
-  document.getElementById('drillBody').innerHTML = questionBodyHtml(view, { ns: 'drill', kp });
+  document.getElementById('drillBody').innerHTML = questionBodyHtml(view, { ns: 'drill', kp: qKp || kp });
   st.answered = false;
 
   const firstInput = document.querySelector('#drillBody input, #drillBody textarea');
@@ -7000,6 +7327,12 @@ function updateDrillProgressUi() {
   if (fill) fill.style.width = (total ? Math.round(done / total * 100) : 0) + '%';
   const bar = document.getElementById('drillProgBar');
   if (bar) bar.title = `本轮已过 ${done} 题，共 ${total} 题（答错的题会隔几道插回来重做，不重复占名额）`;
+  // 本组/夹内整体进度跟着更新：答对/答错/自评之后都会走到这里
+  const gp = document.getElementById('drillGroupProg');
+  const kp = drillKp();
+  const folder = drillFolder();
+  if (gp && kp) gp.textContent = '本组进度：' + drillGroupProgressText(kp);
+  else if (gp && folder) gp.textContent = '夹内进度：' + favFolderProgressText(proj(), folder);
 }
 
 // ── 作答 ──
@@ -7026,7 +7359,7 @@ function drillRecord(q, isCorrect, tier) {
     if (t === 'partial' && !st.partialIds.includes(q.id)) st.partialIds.push(q.id);
     // 答错的题：隔几道再插回来重做（不是攒到最后统一做；同一题本轮只插一次）
     if (t === 'wrong' && cur && !cur.retry && !st.list.some(x => x.q === q && x.retry)) {
-      st.list.splice(drillRetryPos(st.idx, st.list.length), 0, { type: cur.type, q, retry: true, orig: cur.orig });
+      st.list.splice(drillRetryPos(st.idx, st.list.length), 0, { type: cur.type, q, kpId: cur.kpId, retry: true, orig: cur.orig });
       st.retries = (st.retries || 0) + 1;
     }
   }
@@ -7109,10 +7442,11 @@ function drillSubmit(isForgot) {
   if (!st || st.answered) return;
   const cur = st.list[st.idx];
   const q = cur.q;
+  const view = drillViewOf(cur);   // 渲染时用的是重排后的 view，判分分支要和它一致
   // 共用选项题、题组式完型填空、多选题：走勾选判分
   if (q.type === 'choice' && isSharedGroup(q)) { drillSubmitShared(isForgot); return; }
   if (q.type === 'choice' && isClozeGroup(q)) { drillSubmitCloze(isForgot); return; }
-  if (q.type === 'choice' && isMultiQuestion(q)) { drillSubmitMulti(isForgot); return; }
+  if (q.type === 'choice' && isMultiQuestion(view)) { drillSubmitMulti(isForgot); return; }
   let isCorrect = false;
   let answerText = '';
 
@@ -7329,7 +7663,7 @@ function drillSelfAssess(ok) {
   if (ok) {
     // 答对强化：只在第一次出现时插一次，强化那遍不再插，避免无限循环
     if (!cur.retry && !st.list.some(x => x.q === q && x.retry)) {
-      st.list.splice(drillRetryPos(st.idx, st.list.length), 0, { type: cur.type, q, retry: true, orig: cur.orig });
+      st.list.splice(drillRetryPos(st.idx, st.list.length), 0, { type: cur.type, q, kpId: cur.kpId, retry: true, orig: cur.orig });
       reinforced = true;
     }
   }
@@ -7362,26 +7696,49 @@ function drillNext() {
 function drillFinishRound() {
   const st = drillState;
   const kp = drillKp();
-  if (!st || !kp) { exitDrill(); return; }
+  const folder = drillFolder();
+  if (!st || (!kp && !folder)) { exitDrill(); return; }
   st.finished = true;
-  drillDropProgress(kp.id, st.mode);   // 这一轮练完了，不留"接着练"的档
-  kp.drillRounds = (kp.drillRounds || 0) + 1;
+  drillDropProgress(drillSessionSource(st), st.mode);   // 这一轮练完了，不留"接着练"的档
+  if (kp) kp.drillRounds = (kp.drillRounds || 0) + 1;
   saveData(data);
 
-  const s = drillGroupStats(kp);
   const wrongNow = st.wrongIds.length;
   const partialNow = (st.partialIds || []).length;
   const retries = st.retries || 0;
-  const idx = drillGroups().findIndex(k => k.id === kp.id);
-  const nextKp = idx >= 0 ? drillGroups()[idx + 1] : null;
-
-  document.getElementById('drillCard').style.display = 'none';
-  const box = document.getElementById('drillDone');
-  box.style.display = '';
   const parts = [`本轮 ${st.baseCount || st.list.length} 题`];
   if (retries) parts.push(`答错的隔几道插回来重做 ${retries} 次`);
   parts.push(wrongNow ? `还错 ${wrongNow} 道` : '没有全错的题');
   if (partialNow) parts.push(`部分对 ${partialNow} 道`);
+
+  document.getElementById('drillCard').style.display = 'none';
+  const box = document.getElementById('drillDone');
+  box.style.display = '';
+
+  if (folder) {
+    const fs = favFolderStats(proj(), folder);
+    const answerableTotal = Math.max(0, fs.total - fs.pending);
+    parts.push(`夹内错题 ${fs.wrong} 道`);
+    box.innerHTML = `
+      <h3 style="margin-bottom:8px;">🎉 这一轮刷完了</h3>
+      <p style="color:var(--text-secondary);font-size:.9rem;margin-bottom:12px;">
+        📁 ${escapeHtml(folder.name || '收藏夹')} · ${parts.join(' · ')}
+      </p>
+      <p style="color:var(--text-muted);font-size:.8rem;margin-bottom:12px;">夹内进度：已作答 ${fs.seen}/${answerableTotal}（完成首轮） · 已掌握 ${fs.mastered}/${answerableTotal}（全对达标）。下一轮排序：错题 → 部分对 → 未作答 → 已掌握。</p>
+      <div class="btn-row">
+        <button class="btn btn-primary" onclick="startFolderDrill(${jsStr(folder.id)},'seq')">🔁 再练一遍</button>
+        ${wrongNow ? `<button class="btn" onclick="startFolderDrill(${jsStr(folder.id)},'wrong')">只练本轮错题（${wrongNow}）</button>` : ''}
+        ${(wrongNow + partialNow) ? `<button class="btn" onclick="startFolderDrill(${jsStr(folder.id)},'weak')">只练没全对的（${wrongNow + partialNow}）</button>` : ''}
+        <button class="btn btn-ghost" onclick="startFolderDrill(${jsStr(folder.id)},'random')" title="打乱题目顺序再刷一遍">🔀 乱序再刷</button>
+        <button class="btn btn-ghost" onclick="exitDrill()">返回列表</button>
+      </div>`;
+    renderBank();
+    return;
+  }
+
+  const s = drillGroupStats(kp);
+  const idx = drillGroups().findIndex(k => k.id === kp.id);
+  const nextKp = idx >= 0 ? drillGroups()[idx + 1] : null;
   parts.push(`组内错题 ${s.wrong} 道`);
   const answerableTotal = Math.max(0, s.total - s.pending);
   box.innerHTML = `
@@ -8852,7 +9209,7 @@ function renderExtractItem(it, idx) {
           ${optHtml}
           ${subHtml}
           ${ansHtml}
-          <input type="text" value="${escapeHtml(it.section)}" data-id="${it.id}" data-field="section" oninput="exEdit(this)" placeholder="所属章节（可空，同章节的题会归到一个知识点）">
+          <input type="text" value="${escapeHtml(it.section)}" data-id="${it.id}" data-field="section" oninput="exEdit(this)" placeholder="所属章节（可空，同章节的题会归到一个练习组）">
         </div>
       </div>
       <div class="ex-issues" id="ex-issues-${it.id}">${exIssuesHtml(it)}</div>
@@ -9140,6 +9497,440 @@ function importExtracted() {
   switchTab('drill');
 }
 
+
+// ═══ src/js/13-favorites.js ═══
+// ──────────────────────────────────────
+// 13b. FAVORITES（练习组收藏夹）
+// 收藏夹挂在项目上：project.favoriteFolders = [{ id, name, items: [{ kpId, qId }], createdAt }]
+// 只收练习组里的题；刷题页的错题本（kp.inWrongBook）是另一套，互不相干。
+// ──────────────────────────────────────
+const FAV_DEFAULT_NAME = '我的收藏';
+
+function favFolders(p) {
+  if (!p) return [];
+  if (!Array.isArray(p.favoriteFolders)) p.favoriteFolders = [];
+  return p.favoriteFolders;
+}
+
+function favUniqueName(p, base, skipId) {
+  const clean = String(base || '').trim().slice(0, 30) || FAV_DEFAULT_NAME;
+  const names = new Set(favFolders(p).filter(f => f && f.id !== skipId).map(f => f.name));
+  if (!names.has(clean)) return clean;
+  let n = 2;
+  let cand = clean + ' (' + n + ')';
+  while (names.has(cand)) { n++; cand = clean + ' (' + n + ')'; }
+  return cand;
+}
+
+function favCreateFolder(p, name) {
+  const f = { id: uid(), name: favUniqueName(p, name), items: [], createdAt: Date.now() };
+  favFolders(p).push(f);
+  return f;
+}
+
+function favRenameFolder(p, id, name) {
+  const f = favFolders(p).find(x => x && x.id === id);
+  if (!f) return false;
+  const clean = String(name || '').trim().slice(0, 30);
+  if (!clean) return false;
+  f.name = favUniqueName(p, clean, id);
+  return true;
+}
+
+function favRemoveFolder(p, id) {
+  const list = favFolders(p);
+  const i = list.findIndex(x => x && x.id === id);
+  if (i < 0) return false;
+  list.splice(i, 1);
+  return true;
+}
+
+function favHasItem(folder, kpId, qId) {
+  return !!(folder && Array.isArray(folder.items) && folder.items.some(it => it && it.kpId === kpId && it.qId === qId));
+}
+
+// 往夹里加/移出一道题；返回是否真的变了
+function favSetItem(p, folderId, kpId, qId, on) {
+  const f = favFolders(p).find(x => x && x.id === folderId);
+  if (!f || !kpId || !qId) return false;
+  if (!Array.isArray(f.items)) f.items = [];
+  const i = f.items.findIndex(it => it && it.kpId === kpId && it.qId === qId);
+  if (on) {
+    if (i >= 0) return false;
+    f.items.push({ kpId, qId });
+    return true;
+  }
+  if (i < 0) return false;
+  f.items.splice(i, 1);
+  return true;
+}
+
+function favQuestionFolders(p, kpId, qId) {
+  return favFolders(p).filter(f => favHasItem(f, kpId, qId));
+}
+
+function favIsQuestion(p, kpId, qId) {
+  return favQuestionFolders(p, kpId, qId).length > 0;
+}
+
+// 删除练习组时，把各夹里属于这组的引用一并清掉
+function favRemoveKpRefs(p, kpId) {
+  let removed = 0;
+  favFolders(p).forEach(f => {
+    if (!f || !Array.isArray(f.items)) return;
+    const before = f.items.length;
+    f.items = f.items.filter(it => !(it && it.kpId === kpId));
+    const diff = before - f.items.length;
+    if (diff > 0) {
+      removed += diff;
+      if (typeof favDropFolderSession === 'function') favDropFolderSession(f.id);   // 这个夹的旧存档里可能还有这组的题，一并作废
+    }
+  });
+  return removed;
+}
+
+// 把夹里的引用还原成活的题目；找不到的（删组、重新导入换了 id）自动跳过
+function favResolveItems(p, folder) {
+  const out = [];
+  if (!p || !folder || !Array.isArray(folder.items)) return out;
+  const kpById = new Map((p.kps || []).map(k => [k && k.id, k]));
+  const seen = new Set();
+  folder.items.forEach(it => {
+    if (!it || !it.kpId || !it.qId) return;
+    const key = it.kpId + '|' + it.qId;
+    if (seen.has(key)) return;
+    const kp = kpById.get(it.kpId);
+    if (!kp || !kp.questions) return;
+    let hit = null;
+    ['choice', 'fill_blank', 'short_answer'].forEach(t => {
+      if (hit) return;
+      const q = (kp.questions[t] || []).find(x => x && x.id === it.qId);
+      if (q) hit = { kpId: kp.id, kp, type: t, q };
+    });
+    if (!hit) return;
+    seen.add(key);
+    out.push(hit);
+  });
+  return out;
+}
+
+// 和练习组同一口径：已作答＝做过至少一遍，已掌握＝最近一次全对
+function favFolderStats(p, folder) {
+  const resolved = favResolveItems(p, folder);
+  const pending = resolved.filter(x => x.q.needsAnswer).length;
+  const answerable = resolved.filter(x => !x.q.needsAnswer);
+  const wrong = answerable.filter(x => x.q.lastWrong).length;
+  const partial = answerable.filter(x => !x.q.lastWrong && x.q.lastPartial).length;
+  const seen = answerable.filter(x => (x.q.tries || 0) > 0).length;
+  const mastered = answerable.filter(x => (x.q.tries || 0) > 0 && !x.q.lastWrong && !x.q.lastPartial).length;
+  return { total: resolved.length, pending, wrong, partial, seen, mastered, untried: answerable.length - seen };
+}
+
+function favFolderProgressText(p, folder) {
+  const s = favFolderStats(p, folder);
+  const total = Math.max(0, s.total - s.pending);
+  return `已作答 ${s.seen}/${total}（完成首轮） · 已掌握 ${s.mastered}/${total}（全对达标）`;
+}
+
+function favSourceKey(folderId) { return 'fav:' + folderId; }
+
+// 合并导入：把来源项目的收藏夹按夹名并入目标项目，只收 refMap 里能对上的题（引用换过 id 也能接上）
+function favMergeFromProject(target, srcProject, refMap) {
+  if (!srcProject || !Array.isArray(srcProject.favoriteFolders)) return 0;
+  let added = 0;
+  srcProject.favoriteFolders.forEach(sf => {
+    if (!sf || !Array.isArray(sf.items)) return;
+    let tf = favFolders(target).find(f => f.name === sf.name);
+    if (!tf) tf = favCreateFolder(target, sf.name);
+    sf.items.forEach(it => {
+      if (!it || !it.kpId || !it.qId) return;
+      const m = refMap && refMap[it.kpId + '|' + it.qId];
+      if (!m || !m.kpId || !m.qId) return;
+      if (favSetItem(target, tf.id, m.kpId, m.qId, true)) added++;
+    });
+  });
+  return added;
+}
+
+// 夹里的题变了 → 该夹没练完的存档作废，下次按新的夹内容重排
+function favDropFolderSession(folderId) {
+  if (typeof drillDropProgress === 'function') drillDropProgress(favSourceKey(folderId));
+}
+
+// ── 题头的收藏星标（只在练习组做题页出现） ──
+function favDrillButtonHtml(kpId, qId) {
+  const inFav = favIsQuestion(proj(), kpId, qId);
+  return `<button class="btn btn-sm btn-ghost drill-fav-btn${inFav ? ' fav-on' : ''}" id="drillFavBtn" data-fav-kp="${escapeHtml(kpId)}" data-fav-q="${escapeHtml(qId)}" onclick="openFavPanel(${jsStr(kpId)}, ${jsStr(qId)})" title="${inFav ? '已收藏，点击管理收藏夹' : '收藏到收藏夹'}">${inFav ? '★ 已收藏' : '☆ 收藏'}</button>`;
+}
+
+function favRefreshCurrentButton() {
+  const btn = document.getElementById('drillFavBtn');
+  if (!btn) return;
+  const kpId = btn.getAttribute('data-fav-kp');
+  const qId = btn.getAttribute('data-fav-q');
+  if (!kpId || !qId) return;
+  const inFav = favIsQuestion(proj(), kpId, qId);
+  btn.classList.toggle('fav-on', inFav);
+  btn.textContent = inFav ? '★ 已收藏' : '☆ 收藏';
+  btn.title = inFav ? '已收藏，点击管理收藏夹' : '收藏到收藏夹';
+}
+
+// ── 选夹面板 ──
+function favPickListHtml(p, kpId, qId) {
+  const folders = favFolders(p);
+  if (!folders.length) return '<p style="font-size:.82rem;color:var(--text-muted);margin:0;">还没有收藏夹，先在下面新建一个。</p>';
+  return folders.map(f => {
+    const has = favHasItem(f, kpId, qId);
+    const n = favResolveItems(p, f).length;
+    return `<label class="paper-scope-row fav-pick-row">
+      <input type="checkbox" ${has ? 'checked' : ''} onchange="favPanelToggle(this.checked, ${jsStr(kpId)}, ${jsStr(qId)}, ${jsStr(f.id)})">
+      <span class="paper-scope-name">📁 ${escapeHtml(f.name)}</span>
+      <span class="paper-scope-meta">${n} 题</span>
+    </label>`;
+  }).join('');
+}
+
+function openFavPanel(kpId, qId) {
+  if (!kpId || !qId) return;
+  const p = proj();
+  if (!favFolders(p).length) { favCreateFolder(p, FAV_DEFAULT_NAME); saveData(data); }
+  const old = document.getElementById('favOverlay');
+  if (old) old.remove();
+  const overlay = document.createElement('div');
+  overlay.className = 'qv-overlay';
+  overlay.id = 'favOverlay';
+  overlay.innerHTML = `<div class="qv-card fav-card">
+    <h3 style="margin-bottom:6px;">📁 收藏到…</h3>
+    <p class="paper-note" style="margin-bottom:10px;">点一下勾选就收藏，可同时放进多个夹；再点一下取消。</p>
+    <div id="favPickList">${favPickListHtml(p, kpId, qId)}</div>
+    <div class="paper-inline" style="margin-top:12px;">
+      <input type="text" id="favNewName" maxlength="30" placeholder="新收藏夹名字，比如：人名" style="flex:1;min-width:160px;" onkeydown="if(event.key==='Enter'){event.preventDefault();favPanelCreate(${jsStr(kpId)}, ${jsStr(qId)});}">
+      <button class="btn btn-sm" onclick="favPanelCreate(${jsStr(kpId)}, ${jsStr(qId)})">＋ 新建并收藏</button>
+    </div>
+    <div class="btn-row" style="justify-content:flex-end;margin-top:12px;">
+      <button class="btn btn-primary" onclick="favClosePanel()">完成</button>
+    </div>
+  </div>`;
+  document.body.appendChild(overlay);
+  overlay.onclick = e => { if (e.target === overlay) favClosePanel(); };
+}
+
+function favClosePanel() {
+  const el = document.getElementById('favOverlay');
+  if (el) el.remove();
+  favRefreshCurrentButton();
+  if (typeof renderFavList === 'function') renderFavList();
+}
+
+function favPanelToggle(on, kpId, qId, folderId) {
+  const p = proj();
+  if (!favSetItem(p, folderId, kpId, qId, on)) return;
+  favDropFolderSession(folderId);
+  saveData(data);
+  favRefreshCurrentButton();
+}
+
+function favPanelCreate(kpId, qId) {
+  const input = document.getElementById('favNewName');
+  const clean = String((input && input.value) || '').trim();
+  if (!clean) { toast('先给新收藏夹起个名字', 'error'); return; }
+  const p = proj();
+  const f = favCreateFolder(p, clean);
+  favSetItem(p, f.id, kpId, qId, true);
+  favDropFolderSession(f.id);
+  saveData(data);
+  if (input) input.value = '';
+  const box = document.getElementById('favPickList');
+  if (box) box.innerHTML = favPickListHtml(p, kpId, qId);
+  favRefreshCurrentButton();
+  toast('已收藏到「' + f.name + '」', 'success');
+}
+
+// ── 练习页的收藏夹卡片 ──
+function renderFavList() {
+  const box = document.getElementById('favListBox');
+  if (!box) return;
+  const p = proj();
+  const folders = favFolders(p);
+  let html = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:2px 0 8px;flex-wrap:wrap;">
+      <span style="font-size:.86rem;font-weight:600;color:var(--text-secondary);">📁 收藏夹</span>
+      <button class="btn btn-sm btn-ghost" onclick="favCreatePrompt()" title="新建一个空的收藏夹，做题时可以往里面收题">＋ 新建收藏夹</button>
+    </div>`;
+  if (!folders.length) {
+    html += `<p style="font-size:.8rem;color:var(--text-muted);margin:0 0 12px;line-height:1.6;">还没有收藏夹。做练习时点题头的「☆ 收藏」，就能把容易混的题收进来，在这里集中练。</p>`;
+    box.innerHTML = html;
+    return;
+  }
+  html += folders.map(f => {
+    const s = favFolderStats(p, f);
+    const ans = Math.max(0, s.total - s.pending);
+    const badges = [
+      `${s.total} 题`,
+      `已作答 ${s.seen}/${ans}（完成首轮）`,
+      `已掌握 ${s.mastered}/${ans}（全对达标）`,
+      s.wrong ? `<span style="color:var(--danger);">错题 ${s.wrong}</span>` : '',
+      s.partial ? `<span style="color:var(--warning);">部分对 ${s.partial}</span>` : '',
+      s.pending ? `<span class="ex-badge pending">待补答案 ${s.pending}</span>` : ''
+    ].filter(Boolean).join(' · ');
+    return `<div class="drill-item fav-item">
+      <div class="drill-info">
+        <div class="drill-title">📁 ${escapeHtml(f.name)}</div>
+        <div class="drill-meta">${badges}</div>
+      </div>
+      <div class="drill-btns">
+        <button class="btn btn-sm btn-primary" onclick="startFolderDrill(${jsStr(f.id)},'seq')" title="只练这个收藏夹里的题">▶ 练这个夹</button>
+        <button class="btn btn-sm btn-ghost" onclick="startFolderDrill(${jsStr(f.id)},'random')" title="打乱顺序练这个夹">🔀 乱序</button>
+        ${s.wrong ? `<button class="btn btn-sm btn-ghost" onclick="startFolderDrill(${jsStr(f.id)},'wrong')" title="只练夹里做错过的题">🔁 只练错题</button>` : ''}
+        <button class="btn btn-sm btn-ghost" onclick="viewFavFolder(${jsStr(f.id)})" title="查看夹内题目和答案，也可以移出">查看题目</button>
+        <button class="btn btn-sm btn-ghost" onclick="favRenamePrompt(${jsStr(f.id)})" title="重命名收藏夹">✎ 改名</button>
+        <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="favDeleteFolder(${jsStr(f.id)})" title="只删收藏夹，不会删题库里的题">🗑</button>
+      </div>
+    </div>`;
+  }).join('');
+  box.innerHTML = html;
+}
+
+function favCreatePrompt() {
+  const name = prompt('新收藏夹的名字（比如：人名）', '');
+  if (name === null) return;
+  const clean = String(name).trim();
+  if (!clean) { toast('收藏夹名字不能为空', 'error'); return; }
+  const f = favCreateFolder(proj(), clean);
+  saveData(data);
+  renderFavList();
+  toast('已新建收藏夹「' + f.name + '」', 'success');
+}
+
+function favRenamePrompt(id) {
+  const p = proj();
+  const f = favFolders(p).find(x => x && x.id === id);
+  if (!f) return;
+  const v = prompt('重命名收藏夹', f.name);
+  if (v === null) return;
+  const clean = String(v).trim();
+  if (!clean) { toast('收藏夹名字不能为空', 'error'); return; }
+  if (!favRenameFolder(p, id, clean)) return;
+  saveData(data);
+  renderFavList();
+  toast('收藏夹已改名', 'info');
+}
+
+function favDeleteFolder(id) {
+  const p = proj();
+  const f = favFolders(p).find(x => x && x.id === id);
+  if (!f) return;
+  if (!confirm('删除收藏夹「' + f.name + '」？\n\n只删这个收藏夹和里面的收藏记录，题库里的题目和作答进度都不会动。')) return;
+  favRemoveFolder(p, id);
+  favDropFolderSession(id);
+  // 正在练的正是这个夹：直接清掉本轮，不保存（否则 exitDrill 会把旧题重新写回存档）
+  if (typeof drillState !== 'undefined' && drillState && drillState.folderId === id) {
+    drillState = null;
+    const dc = document.getElementById('drillCard');
+    const dd = document.getElementById('drillDone');
+    const dl = document.getElementById('drillListCard');
+    if (dc) dc.style.display = 'none';
+    if (dd) dd.style.display = 'none';
+    if (dl) dl.style.display = '';
+  }
+  saveData(data);
+  renderDrillList();
+  toast('已删除收藏夹「' + f.name + '」', 'info');
+}
+
+// ── 查看夹内题目 ──
+function favQuestionAnswerHtml(type, q) {
+  if (q.needsAnswer) return '<span class="ex-badge pending">待补答案</span>';
+  if (type === 'choice' && isClozeGroup(q)) {
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    return (q.subs || []).map((s, i) => {
+      const idx = clozeSubAnswerIdx(s);
+      const no = s.subNo || ('(' + (i + 1) + ')');
+      return `<div style="font-size:.82rem;margin-top:2px;">${escapeHtml(no)}
+        <span style="color:var(--success);">→ ${idx >= 0 ? letters[idx] + '（' + escapeHtml((s.options || [])[idx] || '') + '）' : '（未定）'}</span></div>`;
+    }).join('');
+  }
+  if (type === 'choice' && isSharedGroup(q)) {
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const opts = (q.options || []).map(normOptionText);
+    const groupLine = `<div style="font-size:.82rem;margin-top:2px;color:var(--success);">整组答案：<strong>${escapeHtml(sharedAnswerString(q))}</strong></div>`;
+    return groupLine + (q.subs || []).map((s, i) => {
+      const idx = sharedSubAnswerIdx(q, s);
+      const no = s.subNo || ('(' + (i + 1) + ')');
+      return `<div style="font-size:.82rem;margin-top:2px;">${escapeHtml(no)} ${escapeHtml(s.text || '')}
+        <span style="color:var(--success);">→ ${idx >= 0 ? letters[idx] + '（' + escapeHtml(opts[idx] || '') + '）' : '（未定）'}</span></div>`;
+    }).join('');
+  }
+  if (type === 'choice') {
+    if (isMultiQuestion(q)) {
+      const texts = multiAnswerTexts(q);
+      const letters = answerLettersOf(q, texts);
+      return `<span style="color:var(--success);">✓ ${escapeHtml(letters.join('、'))}（${escapeHtml(texts.join('；'))}）</span>`;
+    }
+    const ans = String(q.answer || '').replace(/^[A-Za-z][\.．、\)）]\s*/, '').trim();
+    return `<span style="color:var(--success);">✓ ${escapeHtml(ans)}</span>`;
+  }
+  if (q.parts && q.parts.length && q.partsAnswers) return subPartsAnswerHtml(q);
+  return `<span style="color:var(--success);">✓ ${escapeHtml(q.answer || '')}</span>`;
+}
+
+function viewFavFolder(folderId) {
+  const p = proj();
+  const folder = favFolders(p).find(f => f && f.id === folderId);
+  if (!folder) return;
+  const old = document.getElementById('qvOverlay');
+  if (old) old.remove();
+  const items = favResolveItems(p, folder);
+  const s = favFolderStats(p, folder);
+  const ans = Math.max(0, s.total - s.pending);
+  const listHtml = items.length ? items.map(it => {
+    const q = it.q;
+    const cls = it.type === 'choice' ? 'qv-choice' : it.type === 'fill_blank' ? 'qv-fill' : 'qv-short';
+    const optHtml = it.type === 'choice' && (q.options || []).length
+      ? `<div style="font-size:.82rem;color:var(--text-secondary);margin-top:4px;">${(q.options || []).map((o, i) => `${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[i] || ''}. ${escapeHtml(normOptionText(o))}`).join('　')}</div>`
+      : '';
+    return `<div class="qv-question">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;">
+        <div>
+          <span class="qv-q-type ${cls}">${escapeHtml(questionTypeLabel(it.type, q))}${q.understandOnly ? ' (了解)' : ''}</span>
+          <span style="font-size:.72rem;color:var(--text-muted);">来自 ${escapeHtml((it.kp && it.kp.content) || '练习组')}</span>
+        </div>
+        <button class="btn btn-sm btn-ghost" onclick="favRemoveFromFolder(${jsStr(folder.id)},${jsStr(it.kpId)},${jsStr(q.id)})" title="从收藏夹移出，不影响题库">移出</button>
+      </div>
+      <div class="qv-q-text">${escapeHtml(q.text || '')}</div>
+      ${optHtml}
+      <div class="qv-q-answer">${favQuestionAnswerHtml(it.type, q)}</div>
+      ${q.explanation ? `<div style="font-size:.78rem;color:var(--text-muted);margin-top:4px;">💡 ${escapeHtml(q.explanation)}</div>` : ''}
+    </div>`;
+  }).join('') : '<p style="color:var(--text-muted);">这个收藏夹里的题已经不在题库里了（原练习组可能被删或重新导入过），可以删掉这个夹。</p>';
+
+  const overlay = document.createElement('div');
+  overlay.className = 'qv-overlay';
+  overlay.id = 'qvOverlay';
+  overlay.innerHTML = `<div class="qv-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap;">
+      <h3 style="margin:0;">📁 ${escapeHtml(folder.name)}</h3>
+      <div style="display:flex;gap:8px;">
+        <button class="btn btn-sm btn-primary" onclick="document.getElementById('qvOverlay').remove();startFolderDrill(${jsStr(folder.id)},'seq')">▶ 练这个夹</button>
+        <button class="btn btn-sm" onclick="document.getElementById('qvOverlay').remove()">✕ 关闭</button>
+      </div>
+    </div>
+    <p style="font-size:.78rem;color:var(--text-muted);margin-bottom:12px;">收藏夹 · ${s.total} 题 · 已作答 ${s.seen}/${ans}（完成首轮） · 已掌握 ${s.mastered}/${ans}（全对达标）</p>
+    ${listHtml}
+  </div>`;
+  document.body.appendChild(overlay);
+  overlay.onclick = function(e) { if (e.target === overlay) overlay.remove(); };
+}
+
+function favRemoveFromFolder(folderId, kpId, qId) {
+  const p = proj();
+  if (!favSetItem(p, folderId, kpId, qId, false)) return;
+  favDropFolderSession(folderId);
+  saveData(data);
+  toast('已从收藏夹移出', 'info');
+  viewFavFolder(folderId);
+  renderFavList();
+  favRefreshCurrentButton();
+}
 
 // ═══ src/js/14-sample.js ═══
 // ──────────────────────────────────────
@@ -9568,8 +10359,13 @@ function init() {
         return;
       }
       const order = getLevelOrder(kp);
-      if (order.length === 0) { kp.currentLevel = 'mastered'; return; }
-      if (!order.includes(kp.currentLevel)) kp.currentLevel = order[0];
+      if (order.length === 0) {
+        // 整组题都待补答案：挂起，不算已掌握（补上答案后由题库页的补答案流程恢复）
+        if (kp.currentLevel === 'mastered') kp.currentLevel = 'choice';
+        return;
+      }
+      // 已掌握不在 order 里，不能当成"没有这个等级"打回第一级；到期复习由 selectNextQuestion 按间隔降级
+      if (kp.currentLevel !== 'mastered' && !order.includes(kp.currentLevel)) kp.currentLevel = order[0];
       if (!kp.questions) kp.questions = { choice: [], fill_blank: [], short_answer: [] };
       if (!kp.weight) kp.weight = 100;
       if (kp.reviewInterval === undefined) kp.reviewInterval = (project.reviewIntervalDays || DEFAULT_REVIEW_DAYS);
@@ -9600,6 +10396,10 @@ function init() {
     if (!project.activeBatch) project.activeBatch = 1;
     if (project.reviewMode === undefined) project.reviewMode = false;
     if (project.reviewIntervalDays === undefined) project.reviewIntervalDays = DEFAULT_REVIEW_DAYS;
+    // 旧版单份随机卷草稿（paperDraft）迁移成草稿列表（paperDrafts）
+    if (project.paperDraft && typeof paperDraftsOf === 'function') paperDraftsOf(project);
+    // 收藏夹列表（练习组收藏）
+    if (typeof favFolders === 'function') favFolders(project);
     // Ensure all KPs have batch/respawn fields, migrate old killed->hidden
     (project.kps || []).forEach((kp, i) => {
       if (!kp.batch) kp.batch = Math.floor(i / batchSize()) + 1;
@@ -9648,6 +10448,12 @@ async function boot() {
 boot().catch(e => {
   console.error(e);
   try { toast('启动失败：' + e.message, 'error'); } catch (_) {}
+});
+
+// 关页面 / 切到后台前，把还在防抖等待中的 IndexedDB 写入立刻补上
+window.addEventListener('pagehide', () => { if (typeof flushIdbSave === 'function') flushIdbSave(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && typeof flushIdbSave === 'function') flushIdbSave();
 });
 
 // PWA：只有部署在 http(s) 上才挂 manifest / 注册 SW；本地 file:// 打开不触发跨域报错
@@ -9916,7 +10722,8 @@ function normalizeQuestionItem(raw, idx) {
   });
   const text = bodyParts.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   const analysis = Array.isArray(raw.analysis) ? raw.analysis.join('\n') : String(raw.analysis || '');
-  const knowledge = Array.isArray(raw.knowledge) ? raw.knowledge.join('、') : String(raw.knowledge || '');
+  const knowledgeList = Array.isArray(raw.knowledge) ? raw.knowledge.map(x => String(x == null ? '' : x).trim()).filter(Boolean) : null;
+  const knowledge = knowledgeList ? knowledgeList.join('、') : String(raw.knowledge || '');
   const answer = String(raw.answer == null ? '' : raw.answer).trim();
   const score = parseFloat(raw.score);
 
@@ -9931,6 +10738,7 @@ function normalizeQuestionItem(raw, idx) {
     answer,
     explanation: analysis.trim(),
     knowledge: knowledge.trim(),
+    knowledgeCount: knowledgeList ? knowledgeList.length : (knowledge.trim() ? 1 : 0),
     options: [],
     subs: null,
     blanks: null,
@@ -10134,6 +10942,51 @@ function jsonKnowledgeGroupCount(items) {
   return jsonHasKnowledge(items) ? jsonKnowledgeGroups(items).length : 0;
 }
 
+// 「按知识点导入刷题」的准入检查：刷题是三级晋级（选择→填空→简答），只收按三级题组出的 AI 题库。
+// 三个条件全过才放行（用真实题库对照过：AI 生成的遥感题库 / 学习通导出的周次作业）：
+//   1. 每道题只挂一个知识点出处（knowledge 是单个字符串，或只有一个元素的数组）
+//   2. 题型只用刷题支持的：单选（含判断）、多选、填空、简答（名词解释、论述等归简答）；
+//      共用选项、完型填空、带小问的主观题、带图题都不收
+//   3. 按出处分组后，至少一半的知识点组包含两种以上受支持的题型（防"一堆单题知识点标签"）
+function jsonStudyEligibility(items, unsupportedCount) {
+  const list = items || [];
+  const res = { ok: false, reasons: [], total: list.length, groups: 0, crossType: 0, noKnowledge: 0, multiKnowledge: 0, hasParts: 0, hasImages: 0, badKinds: [] };
+  if (!list.length) { res.reasons.push('没有可导入的题目'); return res; }
+  const allowed = ['single', 'multi', 'fill', 'subjective'];
+  const kindName = { shared: '共用选项题', cloze: '完型填空' };
+  const badCount = {};
+  const groups = new Map();
+  list.forEach(it => {
+    const k = String((it && it.knowledge) || '').trim();
+    const kc = (it.knowledgeCount == null) ? (k ? 1 : 0) : it.knowledgeCount;
+    if (!k || !kc) res.noKnowledge++;
+    else if (kc > 1) res.multiKnowledge++;
+    if (allowed.indexOf(it.kind) < 0) {
+      const label = kindName[it.kind] || ('不支持的题型（' + (it.originType || '未知') + '）');
+      badCount[label] = (badCount[label] || 0) + 1;
+    }
+    if (it.kind === 'subjective' && it.parts && it.parts.length) res.hasParts++;
+    if ((it.images && it.images.length) || (it.inlineImages && it.inlineImages.length)) res.hasImages++;
+    if (k && kc === 1 && allowed.indexOf(it.kind) >= 0) {
+      if (!groups.has(k)) groups.set(k, new Set());
+      groups.get(k).add(it.kind);
+    }
+  });
+  res.groups = groups.size;
+  groups.forEach(set => { if (set.size >= 2) res.crossType++; });
+  res.badKinds = Object.keys(badCount).map(k => k + '×' + badCount[k]);
+  if (unsupportedCount > 0) res.reasons.push(`有 ${unsupportedCount} 题认不出题型`);
+  if (res.noKnowledge) res.reasons.push(`有 ${res.noKnowledge} 题没有知识点出处`);
+  if (res.multiKnowledge) res.reasons.push(`有 ${res.multiKnowledge} 题同时挂了多个知识点`);
+  if (res.badKinds.length) res.reasons.push('有刷题不收的题型：' + res.badKinds.join('、'));
+  if (res.hasParts) res.reasons.push(`有 ${res.hasParts} 道带小问的主观题`);
+  if (res.hasImages) res.reasons.push(`有 ${res.hasImages} 道带图的题`);
+  if (!res.groups) res.reasons.push('没有能按知识点分组的内容');
+  else if (res.crossType * 2 < res.groups) res.reasons.push(`知识点不成套（${res.groups} 个知识点里只有 ${res.crossType} 个包含两种以上题型）`);
+  res.ok = res.reasons.length === 0;
+  return res;
+}
+
 // 内部统一格式 → 一个练习组（一份作业一个组，不晋级、不斩杀，方便整份重做/模拟考）
 function buildJSONKP(items, title, bindImage) {
   const questions = { choice: [], fill_blank: [], short_answer: [] };
@@ -10325,10 +11178,16 @@ function renderJsonPreview() {
         '</details>'
       : '';
     const kGroups = jsonKnowledgeGroupCount(p.items);
+    const elig = jsonStudyEligibility(p.items, p.unsupported.length);
+    const routeLine = !kGroups
+      ? '没有 knowledge 出处字段 → 整份作为练习组（不晋级）'
+      : (elig.ok
+        ? `按 knowledge 拆成 ${kGroups} 个知识点 → 刷题（选择→填空→简答晋级）`
+        : `不符合刷题的三级题库结构 → 只能作为整份练习组导入（${escapeHtml(elig.reasons.join('；'))}）`);
     return `<div class="json-file-row">
       <div><strong>${escapeHtml(f.name)}</strong> · 识别 ${p.items.length}/${p.total} 题</div>
       <div style="font-size:.8rem;color:var(--text-secondary);">${escapeHtml(kinds || '—')}</div>
-      <div style="font-size:.8rem;color:var(--text-secondary);">${kGroups ? `按 knowledge 拆成 ${kGroups} 个知识点 → 刷题（选择→填空→简答晋级）` : '没有 knowledge 出处字段 → 整份作为练习组（不晋级）'}</div>
+      <div style="font-size:.8rem;color:var(--text-secondary);">${routeLine}</div>
       ${needAns ? `<div style="font-size:.8rem;color:var(--warning);">待补答案 ${needAns} 题（导入后可在题库里补）</div>` : ''}
       ${missImg ? `<div style="font-size:.8rem;color:var(--warning);">有 ${missImg} 张图没找到对应图片文件（题干里会缺图）</div>` : ''}
       ${unsup}
@@ -10336,13 +11195,18 @@ function renderJsonPreview() {
   }).join('');
 
   const total = files.reduce((s, f) => s + (f.parsed.ok ? f.parsed.items.length : 0), 0);
-  const studyFiles = files.filter(f => f.parsed.ok && jsonHasKnowledge(f.parsed.items));
+  const okFiles = files.filter(f => f.parsed.ok && f.parsed.items.length);
+  // 整批都符合三级题库结构才给「按知识点导入刷题」；只要有一份不合格，就只留整份练习组
+  const badFiles = okFiles.filter(f => !jsonStudyEligibility(f.parsed.items, f.parsed.unsupported.length).ok);
+  const studyFiles = okFiles.filter(f => jsonHasKnowledge(f.parsed.items));
   const studyGroups = studyFiles.reduce((s, f) => s + jsonKnowledgeGroupCount(f.parsed.items), 0);
   const studyTotal = studyFiles.reduce((s, f) => s + f.parsed.items.length, 0);
-  const importBtns = studyGroups > 0
+  const canStudy = studyGroups > 0 && badFiles.length === 0;
+  const importBtns = canStudy
     ? `<button class="btn btn-primary" onclick="importJsonToBank('study')">按知识点导入刷题（${studyGroups} 个知识点 · ${studyTotal} 题 · 三级晋级）</button>
        <button class="btn btn-ghost" onclick="importJsonToBank('drill')" title="不拆知识点、不晋级，整份原题反复刷和模拟考试">作为整份练习组导入（不晋级）</button>`
-    : `<button class="btn btn-primary" onclick="importJsonToBank('drill')">导入为练习组（共 ${total} 题）</button>`;
+    : `<button class="btn btn-primary" onclick="importJsonToBank('drill')">导入为练习组（共 ${total} 题）</button>` +
+      (studyGroups > 0 ? `<div style="font-size:.78rem;color:var(--warning);margin-top:6px;">有文件不符合刷题的三级题库结构，本次整批只能作为练习组导入。</div>` : '');
   box.innerHTML = rows + `<div style="margin-top:10px;">
     ${importBtns}
     <button class="btn btn-ghost" onclick="jsonReset()">清空</button>
@@ -10352,6 +11216,14 @@ function renderJsonPreview() {
 function importJsonToBank(mode) {
   const files = _jsonState.files.filter(f => f.parsed.ok && f.parsed.items.length);
   if (!files.length) { toast('没有可导入的题目', 'error'); return; }
+  if (mode === 'study') {
+    const bad = files.find(f => !jsonStudyEligibility(f.parsed.items, f.parsed.unsupported.length).ok);
+    if (bad) {
+      const why = jsonStudyEligibility(bad.parsed.items, bad.parsed.unsupported.length).reasons.join('；');
+      toast('不符合刷题的三级题库结构（' + why + '），请改用「导入为练习组」', 'error');
+      return;
+    }
+  }
   const p = proj();
   const forceDrill = mode === 'drill';
   const studyKPs = [];
@@ -10369,35 +11241,47 @@ function importJsonToBank(mode) {
       });
       return out;
     };
-    if (!forceDrill && jsonHasKnowledge(f.parsed.items)) {
+    if (!forceDrill && jsonHasKnowledge(f.parsed.items) && jsonStudyEligibility(f.parsed.items, f.parsed.unsupported.length).ok) {
       buildJSONKPs(f.parsed.items, f.base, bindImage).forEach(kp => studyKPs.push(kp));
     } else {
       drillKPs.push(buildJSONKP(f.parsed.items, f.base, bindImage));
     }
   });
   saveImageBank();
+  // 同一份题库再导一次：出处（知识点名）已经在刷题里的跳过，免得出现两份一样的知识点
+  const existedContents = new Set(p.kps.filter(k => !k.drill).map(k => String(k.content || '').trim()));
+  let dupSkipped = 0;
+  const freshStudy = [];
+  studyKPs.forEach(kp => {
+    const key = String(kp.content || '').trim();
+    if (existedContents.has(key)) { dupSkipped++; return; }
+    existedContents.add(key);
+    freshStudy.push(kp);
+  });
   const hadRegular = p.kps.some(k => !k.drill);
-  if (studyKPs.length) {
-    assignBatches(studyKPs);
-    studyKPs.forEach(kp => p.kps.push(kp));
-    if (!hadRegular) p.activeBatch = studyKPs[0].batch || 1;
+  if (freshStudy.length) {
+    assignBatches(freshStudy);
+    freshStudy.forEach(kp => p.kps.push(kp));
+    if (!hadRegular) p.activeBatch = freshStudy[0].batch || 1;
   }
   drillKPs.forEach(kp => p.kps.push(kp));
   saveData(data);
   const parts = [];
-  if (studyKPs.length) {
-    const n = studyKPs.reduce((s, kp) => s + (kp.questions.choice?.length || 0) + (kp.questions.fill_blank?.length || 0) + (kp.questions.short_answer?.length || 0), 0);
-    parts.push(`已按知识点导入 ${studyKPs.length} 个知识点（${n} 题）到刷题`);
+  if (freshStudy.length) {
+    const n = freshStudy.reduce((s, kp) => s + (kp.questions.choice?.length || 0) + (kp.questions.fill_blank?.length || 0) + (kp.questions.short_answer?.length || 0), 0);
+    parts.push(`已按知识点导入 ${freshStudy.length} 个知识点（${n} 题）到刷题`);
   }
+  if (dupSkipped) parts.push(`跳过 ${dupSkipped} 个已存在的知识点`);
   if (drillKPs.length) {
     const n = drillKPs.reduce((s, k) => s + drillAllQuestions(k).length, 0);
     parts.push(`已导入 ${drillKPs.length} 个练习组（${n} 题）`);
   }
-  toast(parts.join('；'), 'success');
+  if (!parts.length) parts.push('没有新题目可导入');
+  toast(parts.join('；'), (freshStudy.length || drillKPs.length) ? 'success' : 'info');
   jsonReset();
   renderBank();
   renderDrillList();
-  if (studyKPs.length) {
+  if (freshStudy.length) {
     if (typeof updateBatchSelect === 'function') updateBatchSelect();
     if (typeof renderStudy === 'function') renderStudy();
   }
@@ -10581,7 +11465,7 @@ function startExam(kpId) {
   drillState = null;
   examState = {
     kpId, list, idx: 0, answers: {},
-    startedAt: Date.now(), submitted: false, result: null, timer: null
+    startedAt: Date.now(), elapsedMs: 0, submitted: false, result: null, timer: null
   };
   document.getElementById('drillCard').style.display = 'none';
   document.getElementById('drillDone').style.display = 'none';
@@ -10633,11 +11517,21 @@ function examFmtTime(sec) {
   return (m < 10 ? '0' : '') + m + ':' + (r < 10 ? '0' : '') + r;
 }
 
+// 已用时（毫秒）：只累计真正在卷面上的时间；中途退出/暂存后不计，恢复作答接着累计
+// elapsedMs 是之前几段累计的时间，startedAt 是当前这段的起点；交卷后只看 elapsedMs
+function examElapsedMs(st, now) {
+  if (!st) return 0;
+  const base = st.elapsedMs || 0;
+  if (st.submitted || !st.startedAt) return base;
+  const t = now === undefined ? Date.now() : now;
+  return base + Math.max(0, t - st.startedAt);
+}
+
 // 计时：不限时正着数；设了总时长就倒数，到点自动交卷
 function examTimerText() {
   const st = examState;
   if (!st) return '00:00';
-  const elapsed = (Date.now() - st.startedAt) / 1000;
+  const elapsed = examElapsedMs(st) / 1000;
   if (st.limitMs > 0) return '剩余 ' + examFmtTime(Math.max(0, Math.ceil(st.limitMs / 1000 - elapsed)));
   return examFmtTime(elapsed);
 }
@@ -10649,7 +11543,7 @@ function examTick() {
   if (el) el.textContent = examTimerText();
   const topEl = document.getElementById('examTopTimer');
   if (topEl) topEl.textContent = examTimerText();
-  if (st.limitMs > 0 && Date.now() - st.startedAt >= st.limitMs) {
+  if (st.limitMs > 0 && examElapsedMs(st) >= st.limitMs) {
     toast('时间到，自动交卷', 'info');
     examSubmit(true);
   }
@@ -10889,6 +11783,9 @@ function examSubmit(force) {
     if (!confirm(`还有 ${blank} 题没作答，确定交卷吗？`)) return;
   }
   if (st.timer) clearInterval(st.timer);
+  // 交卷前先把本段用时并进累计值，之后 submitted=true 时 examElapsedMs 就只看累计值
+  const usedMs = examElapsedMs(st);
+  st.elapsedMs = usedMs;
   st.submitted = true;
 
   const rows = st.list.map(x => {
@@ -10902,7 +11799,7 @@ function examSubmit(force) {
 
   st.result = {
     at: Date.now(),
-    seconds: Math.floor((Date.now() - st.startedAt) / 1000),
+    seconds: Math.floor(usedMs / 1000),
     rows,
     totalFull: rows.reduce((s, r) => s + r.sc.full, 0),
     selfPending: rows.filter(r => !r.sc.auto).length
@@ -11054,21 +11951,7 @@ function fmtScore(n) {
   return String(v);
 }
 
-// 主观题自评：按「踩中几个得分点」给分，答错不倒扣（真实阅卷也是这样）
-// 全对 100% / 对大半 75% / 只踩中一点 40% / 没写或没踩中 0%，也可以自己填分
-const EXAM_SELF_LEVELS = [
-  { key: 'full', label: '全对', ratio: 1 },
-  { key: 'most', label: '对大半', ratio: 0.75 },
-  { key: 'some', label: '只踩中一点', ratio: 0.4 },
-  { key: 'none', label: '没写 / 没踩中', ratio: 0 }
-];
-
-// 自评档位 → 得分比例
-function examSelfRatio(level) {
-  const hit = EXAM_SELF_LEVELS.find(l => l.key === level);
-  return hit ? hit.ratio : 0;
-}
-
+// 主观题自评：对照参考答案自己填分（0 ~ 满分），答错不倒扣（真实阅卷也是这样）
 // 得分比例 → 熟练度档位：接近满分算全对，有分就算部分对，0 分才算全错
 function examSelfTierByRatio(ratio) {
   if (ratio >= 0.9) return 'full';
@@ -11101,22 +11984,7 @@ function examSelfApply(row, ratio) {
   row.sc.tier = tier;
 }
 
-function examSelfAssess(qId, level) {
-  const st = examState;
-  if (!st || !st.result) return;
-  const row = st.result.rows.find(r => r.q.id === qId);
-  if (!row || row.sc.auto) return;
-  examSelfApply(row, examSelfRatio(level));
-  row.selfLevel = level;
-  syncExamHistory();
-  saveData(data);
-  updateTopBar();
-  const y = window.scrollY;
-  renderExamResult();
-  window.scrollTo(0, y);
-}
-
-// 自己填分（0 ~ 满分）：和选档位一样回填分数与熟练度，不重复记账
+// 自己填分（0 ~ 满分）：回填分数与熟练度，重复修改不重复记账
 function examSelfCustom(qId) {
   const st = examState;
   if (!st || !st.result) return;
@@ -11128,7 +11996,6 @@ function examSelfCustom(qId) {
   if (!isFinite(v)) v = 0;
   v = Math.max(0, Math.min(full, v));
   examSelfApply(row, full ? v / full : 0);
-  row.selfLevel = 'custom';
   syncExamHistory();
   saveData(data);
   updateTopBar();
@@ -11142,16 +12009,18 @@ function examSelfCustom(qId) {
 // ── 17. 单题深度解析（按需调用）──
 // 只有点了「深度解析」并确认，才发一次请求；解析存在题目对象上，跟着项目一起进 localStorage 和备份
 
-const QA_SYSTEM_PROMPT = `你是一位国土空间规划课程的助教，正在给学生逐题精讲。
+const QA_SYSTEM_PROMPT = `你是一位课程助教，正在给学生逐题精讲。
 题库里的题目、选项和答案都是 AI 从讲义和作业里抽取的，可能有错漏：答案和选项对不上、多选却只给了一个答案、题干漏了前提、两个选项其实都成立，这些都可能出现。
 所以你必须先核对、再讲解，绝不能顺着一个错误答案硬讲。讲解的目标是让学生自己能判断这道题值不值得信。
+程序显示题目时会把选项顺序随机打乱，所以讲解时提到选项一律引用选项原文（可以加引号），不要用 A、B、C、D 之类的字母指代。
 篇幅分配上，「考点」这一段要讲透：把这道题背后的概念、它在课程里的位置、为什么容易考，都交代清楚；其余各段保持简短。`;
 
 let qaBusy = false;
 let qaChatBusy = false;
 
-const QA_CHAT_SYSTEM_PROMPT = `你是国土空间规划课程的助教，学生正在就刚看到的一道题追问。
+const QA_CHAT_SYSTEM_PROMPT = `你是一位课程助教，学生正在就刚看到的一道题追问。
 上面已经给过这份题目的解析；回答要接着解析往下说，不要重复解析全文，200 字以内，能举例就举例。
+程序里的选项顺序是随机打乱的，提到选项同样引用选项原文，不要用 A、B、C、D 之类的字母指代。
 题库和解析都是 AI 生成的，可能有错漏。如果你发现题目答案或解析本身有问题，直接指出来并说明依据，不要为了圆场去编。
 学生问的和这道题无关时，用一句话提醒回到题目，别跑题。`;
 
@@ -11185,29 +12054,81 @@ function qaTimeLabel(ts) {
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
 
+// 选项只列原文、不编号：程序里选项顺序会随机打乱，用字母指代会和屏幕对不上
+function qaOptionLines(options, indent) {
+  const pad = indent || '  ';
+  return (options || []).map(normOptionText).filter(Boolean).map(o => pad + '· ' + o);
+}
+
+// 选择题的标注答案换成选项原文（字母换算成原文；多选用「；」连起来）
+function qaChoiceAnswerText(q) {
+  const list = (q.options || []).map(normOptionText).filter(Boolean);
+  const raw = String(q.answer || '').trim();
+  if (!raw) return '未标注';
+  if (isMultiQuestion(q)) {
+    const arr = multiAnswerTexts(q);
+    if (arr.length) return arr.join('；');
+  }
+  const t = normOptionText(raw);
+  if (list.indexOf(t) >= 0) return t;
+  const letters = raw.replace(/[\s,，、；;．.\-]/g, '').toUpperCase();
+  if (/^[A-Z]+$/.test(letters)) {
+    const arr = letters.split('').map(l => list[l.charCodeAt(0) - 65]).filter(Boolean);
+    if (arr.length === letters.length && arr.length) return arr.join('；');
+  }
+  return raw;
+}
+
 // 把题目拼成给模型的上下文
 function qaQuestionDigest(q) {
   const lines = [];
+  const shared = q.type === 'choice' && isSharedGroup(q);
+  const cloze = q.type === 'choice' && isClozeGroup(q);
   lines.push('【题型】' + questionTypeLabel(q.type, q));
   lines.push('【题干】' + (q.text || '（无题干）'));
-  const opts = (q.options || []).map(normOptionText);
-  if (opts.length) {
-    lines.push('【选项】');
-    opts.forEach((o, i) => lines.push('  ' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[i] + '. ' + o));
-  }
-  if (q.subs && q.subs.length) {
+  if (shared) {
+    lines.push('【共用选项】（选项不编号）');
+    lines.push(...qaOptionLines(q.options));
     lines.push('【小题】');
-    q.subs.forEach((s, i) => {
-      lines.push('  ' + (s.subNo || ('(' + (i + 1) + ')')) + ' ' + (s.text || '') + '　标注答案：' + (s.answer || '未标注'));
+    (q.subs || []).forEach((s, i) => {
+      const idx = sharedSubAnswerIdx(q, s);
+      const ans = idx >= 0 ? normOptionText((q.options || [])[idx]) : (s.answer || '未标注');
+      lines.push('  ' + (s.subNo || ('(' + (i + 1) + ')')) + ' ' + (s.text || '') + '　标注答案：' + ans);
     });
+  } else if (cloze) {
+    lines.push('【完型填空】每空从自己那组选项里选一个（选项不编号）');
+    (q.subs || []).forEach((s, i) => {
+      lines.push('  ' + (s.subNo || ('(' + (i + 1) + ')')) + ' 第 ' + (i + 1) + ' 空的选项：');
+      lines.push(...qaOptionLines(s.options, '    '));
+      const idx = clozeSubAnswerIdx(s);
+      const ans = idx >= 0 ? normOptionText((s.options || [])[idx]) : (s.answer || '未标注');
+      lines.push('    标注答案：' + ans);
+    });
+  } else if (q.type === 'choice') {
+    const opts = (q.options || []).map(normOptionText).filter(Boolean);
+    if (opts.length) {
+      lines.push('【选项】（选项不编号，顺序不固定）');
+      lines.push(...qaOptionLines(opts));
+    }
+    lines.push('【标注答案】' + qaChoiceAnswerText(q));
+  } else {
+    lines.push('【标注答案】' + (q.answer || '未标注'));
   }
-  lines.push('【标注答案】' + (q.answer || '未标注'));
   if (q.explanation) lines.push('【题库原解析（可能不全，只作参考）】' + q.explanation);
   lines.push('');
-  lines.push('请按下面五段回答，纯文本，不要用 # 和 * 这类 Markdown 符号，不要重复题干原话，总长 460 字以内：');
-  lines.push('1. 核对：题干、选项、答案是否自洽。发现问题就用「⚠ 疑点：」开头写清楚，并说明判断依据；没问题就写「核对无异常：」加一句理由。');
+  // 第三段按题型换写法：选择题逐项讲，填空题按空讲依据，简答/主观题按得分点讲
+  const thirdLine = q.type === 'choice'
+    ? '3. 逐项：正确项为什么对，其余每一项错在哪（多选题要逐个选项说明属于还是不属于；提到选项引用原文，不写字母）。'
+    : q.type === 'fill_blank'
+      ? '3. 每空依据：逐个空说明为什么填这个答案、容易出现哪种写错；多个空就按空逐一讲。'
+      : '3. 得分点：对照参考答案，把答案拆成几条得分点，说明每条在讲什么、答到哪一步算踩中；有多个小问的按小问分开说。';
+  const firstLine = q.type === 'choice'
+    ? '1. 核对：题干、选项、答案是否自洽。发现问题就用「⚠ 疑点：」开头写清楚，并说明判断依据；没问题就写「核对无异常：」加一句理由。'
+    : '1. 核对：题干与标注答案是否自洽。发现问题就用「⚠ 疑点：」开头写清楚，并说明判断依据；没问题就写「核对无异常：」加一句理由。';
+  lines.push('请按下面五段回答，纯文本，不要用 # 和 * 这类 Markdown 符号，不要重复题干原话，提到选项或答案一律引用原文、不要用字母指代，总长 460 字以内：');
+  lines.push(firstLine);
   lines.push('2. 考点：这一段是重点，允许比其他段长，写 3～4 句。先说这道题落在哪条概念或制度上（点名）；再交代它在课程里的位置——属于哪个板块、用来解决什么问题、和哪部分内容连着；最后说清这个点为什么值得考、最容易在哪一步想错。交代背景即可，不要展开成教科书。');
-  lines.push('3. 逐项：正确项为什么对，其余每一项错在哪（多选题要逐个选项说明属于还是不属于）。');
+  lines.push(thirdLine);
   lines.push('4. 易混：最容易和哪个概念记混，区别在哪。');
   lines.push('5. 记牢：一句话，不超过 30 字。');
   return lines.join('\n');
@@ -11244,7 +12165,7 @@ function qaBarHtml(q) {
       <div class="qa-chat" id="qaChat" hidden>
         <div class="qa-chat-list" id="qaChatList"></div>
         <div class="qa-chat-input">
-          <textarea id="qaChatText" rows="2" placeholder="就这道题继续问，比如：B 和 C 到底差在哪？"></textarea>
+          <textarea id="qaChatText" rows="2" placeholder="就这道题继续问，比如：这两个选项到底差在哪？"></textarea>
           <button class="btn btn-primary" onclick="qaAsk()">发送</button>
         </div>
       </div>
@@ -11856,15 +12777,18 @@ function paperShuffleView(q, rnd, fixedOrder) {
 
 // ── 数据：候选池、卷子存档 ──
 
-// 有题的知识点／练习组。隐藏或斩杀过的组也列出来，由用户自己决定勾不勾
-function paperScopes() {
+// 有题的知识点／练习组；再加上收藏夹（收藏夹的题本来就在练习组里，池子里会按题去重）
+// 隐藏或斩杀过的组也列出来，由用户自己决定勾不勾
+function paperScopesOf(p) {
   const out = [];
-  (proj().kps || []).forEach(kp => {
+  if (!p) return out;
+  (p.kps || []).forEach(kp => {
     if (!kp || !kp.questions) return;
     const all = drillAllQuestions(kp);
     const ok = all.filter(x => x.q && !x.q.needsAnswer);
     if (!ok.length) return;
     out.push({
+      key: kp.id, kind: 'kp',
       kp,
       drill: !!kp.drill,
       list: ok,
@@ -11873,18 +12797,60 @@ function paperScopes() {
       untried: ok.filter(x => !((x.q.tries || 0) > 0)).length
     });
   });
+  if (typeof favFolders === 'function') {
+    favFolders(p).forEach(folder => {
+      if (!folder || !folder.id) return;
+      const resolved = favResolveItems(p, folder);
+      const ok = resolved.filter(x => x.q && !x.q.needsAnswer);
+      if (!ok.length) return;
+      const list = ok.map(x => ({ type: x.type, q: x.q, kpId: x.kpId }));
+      out.push({
+        key: favSourceKey(folder.id), kind: 'fav',
+        folder,
+        drill: false,
+        list,
+        total: resolved.length,
+        wrong: ok.filter(x => x.q.lastWrong).length,
+        untried: ok.filter(x => !((x.q.tries || 0) > 0)).length
+      });
+    });
+  }
   return out;
 }
 
-function paperPool(kpIds) {
-  const want = Array.isArray(kpIds) ? new Set(kpIds) : null;
+function paperScopes() { return paperScopesOf(proj()); }
+
+// 默认勾选范围：所有知识点/练习组；收藏夹不自动勾（其题已被原组覆盖，勾了去重后也不增加题）
+function paperDefaultSel(scopes) {
+  return new Set((scopes || []).filter(s => s.kind !== 'fav').map(s => s.key));
+}
+
+function paperPoolOf(p, scopeKeys) {
+  const want = Array.isArray(scopeKeys) ? new Set(scopeKeys) : null;
   const out = [];
-  paperScopes().forEach(s => {
-    if (want && !want.has(s.kp.id)) return;
-    s.list.forEach(x => out.push({ kpId: s.kp.id, kpTitle: s.kp.content || '', type: x.type, q: x.q }));
+  const seen = new Set();
+  const kpById = new Map(((p && p.kps) || []).map(k => [k && k.id, k]));
+  paperScopesOf(p).forEach(s => {
+    if (want && !want.has(s.key)) return;
+    s.list.forEach(x => {
+      const q = x.q;
+      if (!q) return;
+      let kpId = s.kind === 'fav' ? (x.kpId || '') : s.kp.id;
+      const kp = kpById.get(kpId);
+      const kpTitle = kp ? (kp.content || '') : '';
+      // 同一道题可能既在原练习组又在收藏夹里：按 kpId|题id 去重，不能双倍计权重
+      if (q.id) {
+        const dk = kpId + '|' + q.id;
+        if (seen.has(dk)) return;
+        seen.add(dk);
+      }
+      out.push({ kpId, kpTitle, type: x.type, q });
+    });
   });
   return out;
 }
+
+function paperPool(scopeKeys) { return paperPoolOf(proj(), scopeKeys); }
 
 function paperList() {
   const p = proj();
@@ -11924,8 +12890,12 @@ function openPaperPanel() {
     paperPanelSeen = new Set();
   }
   if (!paperPanelSel) paperPanelSel = new Set();
-  scopes.forEach(s => { if (!paperPanelSeen.has(s.kp.id)) paperPanelSel.add(s.kp.id); });
-  paperPanelSeen = new Set(scopes.map(s => s.kp.id));
+  // 新出现的练习组/知识点默认勾上；收藏夹不自动勾（要抽收藏夹用「只选收藏夹」或手动勾）
+  scopes.forEach(s => { if (s.kind !== 'fav' && !paperPanelSeen.has(s.key)) paperPanelSel.add(s.key); });
+  paperPanelSeen = new Set(scopes.filter(s => s.kind !== 'fav').map(s => s.key));
+  // 清掉已经不在了的旧范围（删掉的组/夹）
+  const validKeys = new Set(scopes.map(s => s.key));
+  Array.from(paperPanelSel).forEach(k => { if (!validKeys.has(k)) paperPanelSel.delete(k); });
   renderPaperPanel();
 }
 
@@ -11940,17 +12910,24 @@ function paperDefaultTitle() {
   return `随机组卷 · ${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function paperSelClick(kpId, on) {
+function paperSelClick(scopeKey, on) {
   if (!paperPanelSel) paperPanelSel = new Set();
-  if (on) paperPanelSel.add(kpId); else paperPanelSel.delete(kpId);
+  if (on) paperPanelSel.add(scopeKey); else paperPanelSel.delete(scopeKey);
   paperPanelSyncKinds(false);
 }
 
-function paperPanelAll(onlyDrill) {
+// mode: 'all' 全选（组 + 收藏夹）｜'drill' 只选练习组｜'fav' 只选收藏夹
+function paperPanelAll(mode) {
   const scopes = paperScopes();
-  if (onlyDrill && !scopes.some(s => s.drill)) { toast('当前没有可组卷的练习组', 'warning'); return; }
+  const m = mode === true ? 'drill' : (mode || 'all');
+  if (m === 'drill' && !scopes.some(s => s.kind === 'kp' && s.drill)) { toast('当前没有可组卷的练习组', 'warn'); return; }
+  if (m === 'fav' && !scopes.some(s => s.kind === 'fav')) { toast('还没有可组卷的收藏夹', 'warn'); return; }
   paperPanelSel = new Set();
-  scopes.forEach(s => { if (!onlyDrill || s.drill) paperPanelSel.add(s.kp.id); });
+  scopes.forEach(s => {
+    if (m === 'all') paperPanelSel.add(s.key);
+    else if (m === 'drill' && s.kind === 'kp' && s.drill) paperPanelSel.add(s.key);
+    else if (m === 'fav' && s.kind === 'fav') paperPanelSel.add(s.key);
+  });
   document.querySelectorAll('#paperScopeList input[type=checkbox]').forEach(b => {
     b.checked = paperPanelSel.has(b.getAttribute('data-kp'));
   });
@@ -12019,7 +12996,7 @@ function paperQuotaPreview() {
 // 同步「所选范围里各题型可用题数」和配额输入框；resetDefaults=true 时按默认重置所有可用题型
 function paperPanelSyncKinds(resetDefaults) {
   const scopes = paperScopes();
-  const selSet = paperPanelSel || new Set(scopes.map(s => s.kp.id));
+  const selSet = paperPanelSel || paperDefaultSel(scopes);
   const pool = paperPool(Array.from(selSet));
   const counts = paperKindCounts(pool);
   const kinds = paperPanelKinds.filter(k => (counts[k] || 0) > 0);
@@ -12072,20 +13049,33 @@ function paperPanelSyncKinds(resetDefaults) {
 function renderPaperPanel() {
   closePaperPanel();
   const scopes = paperScopes();
-  const sel = paperPanelSel || new Set(scopes.map(s => s.kp.id));
+  const sel = paperPanelSel || paperDefaultSel(scopes);
   paperPanelSel = sel;
   const totalPool = paperPool(Array.from(sel)).length;
-  paperPanelKinds = paperKindsInPool(paperPool(scopes.map(s => s.kp.id)));
+  paperPanelKinds = paperKindsInPool(paperPool(scopes.map(s => s.key)));
 
-  const rows = scopes.map(s => {
+  const kpScopes = scopes.filter(s => s.kind !== 'fav');
+  const favScopes = scopes.filter(s => s.kind === 'fav');
+  const rowHtml = s => {
     const badges = [`${s.total} 题`, s.wrong ? `<span style="color:var(--danger);">错 ${s.wrong}</span>` : '', s.untried ? `没做 ${s.untried}` : '']
       .filter(Boolean).join(' · ');
+    if (s.kind === 'fav') {
+      return `<label class="paper-scope-row">
+        <input type="checkbox" data-kp="${escapeHtml(s.key)}" ${sel.has(s.key) ? 'checked' : ''} onclick="paperSelClick(${jsStr(s.key)}, this.checked)">
+        <span class="paper-scope-name">📁 ${escapeHtml(s.folder.name || '收藏夹')}</span>
+        <span class="paper-scope-meta">${badges}</span>
+      </label>`;
+    }
     return `<label class="paper-scope-row">
-      <input type="checkbox" data-kp="${escapeHtml(s.kp.id)}" ${sel.has(s.kp.id) ? 'checked' : ''} onclick="paperSelClick(${jsStr(s.kp.id)}, this.checked)">
+      <input type="checkbox" data-kp="${escapeHtml(s.key)}" ${sel.has(s.key) ? 'checked' : ''} onclick="paperSelClick(${jsStr(s.key)}, this.checked)">
       <span class="paper-scope-name">${s.drill ? '🎯' : '📘'} ${escapeHtml(s.kp.content || '未命名')}</span>
       <span class="paper-scope-meta">${badges}</span>
     </label>`;
-  }).join('');
+  };
+  const rows = kpScopes.map(rowHtml).join('');
+  const favRows = favScopes.length
+    ? `<div style="font-size:.78rem;color:var(--text-muted);margin:10px 0 3px;line-height:1.5;">📁 收藏夹也是可选范围：只勾收藏夹就抽一套夹内题；同时勾原练习组不会重复出题</div>${favScopes.map(rowHtml).join('')}`
+    : '';
 
   const quotaInputs = paperPanelKinds.map((key, i) => `
     <div class="paper-quota-row">
@@ -12119,11 +13109,12 @@ function renderPaperPanel() {
         <div class="paper-sec-head">
           <span>抽题范围 · <span id="paperSelCount">${sel.size} / ${scopes.length}</span> · 共 <span id="paperPoolTotal">${totalPool}</span> 题</span>
           <span class="paper-sec-btns">
-            <button class="btn btn-sm btn-ghost" onclick="paperPanelAll(false)">全选</button>
-            <button class="btn btn-sm btn-ghost" onclick="paperPanelAll(true)">只选练习组</button>
+            <button class="btn btn-sm btn-ghost" onclick="paperPanelAll('all')">全选</button>
+            <button class="btn btn-sm btn-ghost" onclick="paperPanelAll('drill')">只选练习组</button>
+            ${favScopes.length ? `<button class="btn btn-sm btn-ghost" onclick="paperPanelAll('fav')" title="只勾收藏夹，抽一套夹内题">只选收藏夹</button>` : ''}
           </span>
         </div>
-        <div class="paper-scope-list" id="paperScopeList">${rows}</div>
+        <div class="paper-scope-list" id="paperScopeList">${rows}${favRows}</div>
       </div>
 
       <div class="paper-sec">
@@ -12172,12 +13163,12 @@ function renderPaperPanel() {
   document.body.insertAdjacentHTML('beforeend', html);
   paperPanelSyncKinds(true);
   paperPanelQuotaMode();
-  paperPanelSeen = new Set(scopes.map(s => s.kp.id));
+  paperPanelSeen = new Set(scopes.filter(s => s.kind !== 'fav').map(s => s.key));
 }
 
 function paperGenerate() {
   const sel = paperPanelSel ? Array.from(paperPanelSel) : null;
-  if (sel && !sel.length) { toast('先勾选至少一个知识点', 'error'); return; }
+  if (sel && !sel.length) { toast('先勾选至少一个范围', 'error'); return; }
   const pool = paperPool(sel);
   if (!pool.length) { toast('选中的范围里没有可判分的题', 'error'); return; }
 
@@ -12219,7 +13210,7 @@ function paperGenerate() {
   const items = paperPick(pool, cfg);
   if (!items.length) { toast('没抽到题，检查一下范围与题量', 'error'); return; }
   if (items.length < cfg.count) toast(`题库只够 ${items.length} 题（要 ${cfg.count} 题）`, 'warn');
-  if (!paperConfirmReplaceDraft()) return;
+  if (!paperCanStartNewDraft()) return;
   closePaperPanel();
   startPaper(items, cfg);
 }
@@ -12263,6 +13254,7 @@ function startPaper(items, cfg) {
     idx: 0,
     answers: {},
     startedAt: Date.now(),
+    elapsedMs: 0,
     submitted: false,
     result: null,
     timer: null,
@@ -12279,15 +13271,68 @@ function startPaper(items, cfg) {
 }
 
 // ── 随机卷草稿：中途退出不交卷时保存在本地，回到列表可继续 ──
+// 一个项目可以留多份未交卷草稿（上限 PAPER_DRAFT_MAX），新建卷不再覆盖旧的
+const PAPER_DRAFT_MAX = 20;
 
-function paperHasDraft() {
-  const p = proj();
-  return !!(p && p.paperDraft && Array.isArray(p.paperDraft.items) && p.paperDraft.items.length);
+// 当前项目的草稿列表；兼容旧版单份 paperDraft，自动搬进列表
+function paperDraftsOf(p) {
+  if (!p) return [];
+  if (!Array.isArray(p.paperDrafts)) p.paperDrafts = [];
+  if (p.paperDraft && Array.isArray(p.paperDraft.items) && p.paperDraft.items.length) {
+    const old = p.paperDraft;
+    if (!p.paperDrafts.some(d => d && d.id === old.id)) p.paperDrafts.push(old);
+  }
+  if (p.paperDraft !== undefined) delete p.paperDraft;
+  if (p.paperDrafts.length) p.paperDrafts = p.paperDrafts.filter(d => d && Array.isArray(d.items) && d.items.length);
+  return p.paperDrafts;
 }
 
-function paperConfirmReplaceDraft() {
-  if (!paperHasDraft()) return true;
-  return confirm('当前有一份未交卷的随机卷草稿，开始新卷会覆盖这份草稿。是否继续？');
+// 草稿满了就不再开新卷：提示先删旧的，不自动覆盖、不静默淘汰
+function paperCanStartNewDraft() {
+  if (paperDraftsOf(proj()).length < PAPER_DRAFT_MAX) return true;
+  toast('未交卷草稿已有 ' + PAPER_DRAFT_MAX + ' 份，请先在「卷子记录」里删掉一份旧的，再组新卷', 'error');
+  return false;
+}
+
+// 按 id 删掉一份草稿（不传 id 时删最后一份）；找不到返回 false
+function paperRemoveDraft(p, draftId) {
+  const drafts = paperDraftsOf(p);
+  const i = draftId ? drafts.findIndex(x => x.id === draftId) : drafts.length - 1;
+  if (i < 0) return false;
+  drafts.splice(i, 1);
+  return true;
+}
+
+// 草稿的用时文案：已用时（不限时）；设了总时长再加剩余时间
+function paperDraftTimeText(d) {
+  const used = Math.max(0, (d && d.elapsedMs) || 0) / 1000;
+  const out = ['已用时 ' + examFmtTime(used)];
+  const limit = (d && d.limitMs) || 0;
+  if (limit > 0) out.push('剩余 ' + examFmtTime(Math.max(0, limit / 1000 - used)));
+  return out.join(' · ');
+}
+
+// 把当前随机卷作答状态拷成一份草稿记录（含已累计的卷面用时，不含离开卷面的时间）
+function paperDraftFromState(st, now) {
+  const t = now === undefined ? Date.now() : now;
+  return {
+    id: st.paper.id || uid(),
+    title: st.paper.title || (st.paper.cfg && st.paper.cfg.title) || paperDefaultTitle(),
+    at: st.paper.at || t,
+    updatedAt: t,
+    idx: Math.max(0, st.idx || 0),
+    answers: JSON.parse(JSON.stringify(st.answers || {})),
+    limitMs: st.limitMs || 0,
+    elapsedMs: Math.round(examElapsedMs(st, t)),
+    cfg: JSON.parse(JSON.stringify(st.paper.cfg || {})),
+    items: (st.list || []).map(x => ({
+      qid: x.q.id,
+      kpId: x.kpId,
+      type: x.type,
+      optOrder: x.view && x.view._optOrder ? x.view._optOrder.slice() : null,
+      scoreOverride: x.scoreOverride || 0
+    }))
+  };
 }
 
 let paperDraftTimer = null;
@@ -12297,25 +13342,19 @@ function paperSaveDraft() {
   const st = examState;
   if (!st || !st.paper || st.submitted || !st.list || !st.list.length) return;
   const p = proj();
-  p.paperDraft = {
-    id: st.paper.id || uid(),
-    title: st.paper.title || (st.paper.cfg && st.paper.cfg.title) || paperDefaultTitle(),
-    at: st.paper.at || Date.now(),
-    startedAt: st.startedAt || Date.now(),
-    idx: Math.max(0, st.idx || 0),
-    answers: JSON.parse(JSON.stringify(st.answers || {})),
-    limitMs: st.limitMs || 0,
-    cfg: JSON.parse(JSON.stringify(st.paper.cfg || {})),
-    items: st.list.map(x => ({
-      qid: x.q.id,
-      kpId: x.kpId,
-      type: x.type,
-      optOrder: x.view && x.view._optOrder ? x.view._optOrder.slice() : null,
-      scoreOverride: x.scoreOverride || 0
-    }))
-  };
+  const now = Date.now();
+  const rec = paperDraftFromState(st, now);
+  const drafts = paperDraftsOf(p);
+  const i = drafts.findIndex(d => d.id === rec.id);
+  if (i >= 0) drafts[i] = rec; else drafts.push(rec);
+  // 新建时已卡过上限，这里只做防御：真超了也只淘汰最久没动过的那份
+  while (drafts.length > PAPER_DRAFT_MAX) {
+    let oldest = 0;
+    drafts.forEach((d, k) => { if ((d.updatedAt || 0) < (drafts[oldest].updatedAt || 0)) oldest = k; });
+    drafts.splice(oldest, 1);
+  }
   saveData(data);
-  st.draftSavedAt = Date.now();
+  st.draftSavedAt = now;
   const savedEl = document.getElementById('examDraftState');
   if (savedEl) savedEl.textContent = ' · 草稿已保存 ' + examClockText(st.draftSavedAt);
 }
@@ -12332,27 +13371,33 @@ function paperScheduleDraftSave() {
 function paperClearDraftAfterSubmit(paperId) {
   if (paperDraftTimer) { clearTimeout(paperDraftTimer); paperDraftTimer = null; }
   const p = proj();
-  if (p && p.paperDraft && (!paperId || p.paperDraft.id === paperId)) p.paperDraft = null;
+  if (!p || !paperId) return;
+  paperRemoveDraft(p, paperId);
 }
 
-function paperResumeDraft() {
+function paperResumeDraft(draftId) {
   const p = proj();
-  const d = p && p.paperDraft;
-  if (!d || !Array.isArray(d.items) || !d.items.length) { renderPaperHist(); return; }
+  const drafts = paperDraftsOf(p);
+  if (!drafts.length) { renderPaperHist(); return; }
+  const di = draftId ? drafts.findIndex(x => x.id === draftId) : 0;
+  if (draftId && di < 0) { renderPaperHist(); return; }
+  const at = di >= 0 ? di : 0;
+  const d = drafts[at];
+  if (!d) { renderPaperHist(); return; }
   const cfg = d.cfg || {};
   const list = [];
   let missing = 0;
-  d.items.forEach(di => {
-    const hit = paperFindQuestion(di.qid);
+  d.items.forEach(it => {
+    const hit = paperFindQuestion(it.qid);
     if (!hit) { missing++; return; }
     let view = null;
-    if (cfg.shuffleOptions && Array.isArray(di.optOrder)) view = paperShuffleView(hit.q, null, di.optOrder);
-    const scoreOverride = Number(di.scoreOverride) || 0;
+    if (cfg.shuffleOptions && Array.isArray(it.optOrder)) view = paperShuffleView(hit.q, null, it.optOrder);
+    const scoreOverride = Number(it.scoreOverride) || 0;
     if (scoreOverride > 0) view = Object.assign({}, view || hit.q, { score: scoreOverride });
     list.push({
       type: hit.type,
       q: hit.q,
-      kpId: di.kpId || hit.kpId || '',
+      kpId: it.kpId || hit.kpId || '',
       view,
       kind: paperKindOf(hit.q),
       optOrder: view && view._optOrder ? view._optOrder.slice() : null,
@@ -12360,7 +13405,7 @@ function paperResumeDraft() {
     });
   });
   if (!list.length) {
-    p.paperDraft = null;
+    drafts.splice(at, 1);
     saveData(data);
     renderPaperHist();
     toast('草稿里的题目已不在题库中，无法继续', 'error');
@@ -12376,7 +13421,8 @@ function paperResumeDraft() {
     list,
     idx,
     answers: d.answers && typeof d.answers === 'object' ? d.answers : {},
-    startedAt: d.startedAt || Date.now(),
+    startedAt: Date.now(),
+    elapsedMs: Number(d.elapsedMs) || 0,
     submitted: false,
     result: null,
     timer: null,
@@ -12398,11 +13444,13 @@ function paperResumeDraft() {
   paperSaveDraft();
 }
 
-function paperDiscardDraft() {
+function paperDiscardDraft(draftId) {
   const p = proj();
-  if (!p || !p.paperDraft) return;
+  const drafts = paperDraftsOf(p);
+  if (!drafts.length) return;
+  if (draftId && !drafts.some(x => x.id === draftId)) return;
   if (!confirm('确定放弃这份未交卷的随机卷草稿吗？')) return;
-  p.paperDraft = null;
+  paperRemoveDraft(p, draftId);
   saveData(data);
   renderPaperHist();
   toast('已放弃随机卷草稿', 'info');
@@ -12441,7 +13489,7 @@ function paperAgain() {
   if (!pool.length) { toast('题库里已经找不到可抽的题了', 'error'); return; }
   const items = paperPick(pool, cfg);
   if (!items.length) { toast('没抽到题，检查一下范围与题量', 'error'); return; }
-  if (!paperConfirmReplaceDraft()) return;
+  if (!paperCanStartNewDraft()) return;
   startPaper(items, cfg);
 }
 
@@ -12460,10 +13508,9 @@ function renderPaperHist() {
   const box = document.getElementById('paperHistList');
   if (!card || !box) return;
   const list = paperList().slice().sort((a, b) => b.at - a.at);
-  const draft = proj().paperDraft;
-  let draftHtml = '';
-  if (draft && Array.isArray(draft.items) && draft.items.length) {
-    const dd = new Date(draft.at || draft.startedAt || Date.now());
+  const drafts = paperDraftsOf(proj()).slice().sort((a, b) => (b.updatedAt || b.at || 0) - (a.updatedAt || a.at || 0));
+  const draftsHtml = drafts.map(draft => {
+    const dd = new Date(draft.updatedAt || draft.at || Date.now());
     const dwhen = (dd.getMonth() + 1) + '月' + dd.getDate() + '日 ' + String(dd.getHours()).padStart(2, '0') + ':' + String(dd.getMinutes()).padStart(2, '0');
     let done = 0;
     draft.items.forEach(it => {
@@ -12471,20 +13518,21 @@ function renderPaperHist() {
       if (!hit) return;
       if (typeof examAnswerEmpty === 'function' && !examAnswerEmpty((draft.answers || {})[hit.q.id], hit.q)) done++;
     });
-    draftHtml = `<div class="paper-hist-row paper-draft-row">
+    const did = jsStr(draft.id);
+    return `<div class="paper-hist-row paper-draft-row">
       <div class="paper-hist-main">
         <strong>${escapeHtml(draft.title || (draft.cfg && draft.cfg.title) || '随机组卷')}</strong>
-        <span class="paper-hist-meta">未交卷草稿 · ${dwhen} · 已答 ${done} / ${draft.items.length} 题</span>
+        <span class="paper-hist-meta">未交卷草稿 · 最后作答 ${dwhen} · 已答 ${done} / ${draft.items.length} 题 · ${paperDraftTimeText(draft)}</span>
       </div>
       <div class="btn-row">
-        <button class="btn btn-sm btn-primary" onclick="paperResumeDraft()" title="继续作答这份随机卷">▶ 继续作答</button>
-        <button class="btn btn-sm btn-ghost" onclick="paperDiscardDraft()" title="放弃这份草稿">🗑</button>
+        <button class="btn btn-sm btn-primary" onclick="paperResumeDraft(${did})" title="继续作答这份随机卷">▶ 继续作答</button>
+        <button class="btn btn-sm btn-ghost" onclick="paperDiscardDraft(${did})" title="放弃这份草稿">🗑</button>
       </div>
     </div>`;
-  }
-  if (!list.length && !draftHtml) { card.style.display = 'none'; return; }
+  }).join('');
+  if (!list.length && !draftsHtml) { card.style.display = 'none'; return; }
   card.style.display = '';
-  box.innerHTML = draftHtml + list.map(r => {
+  box.innerHTML = draftsHtml + list.map(r => {
     const d = new Date(r.at);
     const when = (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
     const n = (r.items || []).length;
@@ -12519,7 +13567,7 @@ function paperRetry(id, onlyWrong) {
     return;
   }
   if (missing) toast(`有 ${missing} 道题已不在题库里，已跳过`, 'warn');
-  if (!paperConfirmReplaceDraft()) return;
+  if (!paperCanStartNewDraft()) return;
   startPaper(items, Object.assign({}, rec.cfg, { scope: null }));
 }
 

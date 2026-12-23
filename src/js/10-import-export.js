@@ -947,8 +947,24 @@ function mergeProjectInto(target, srcProject) {
   if (!target.kps) target.kps = [];
   const byId = new Map(target.kps.map(k => [k.id, k]));
   const byKey = new Map(target.kps.map(k => [kpMatchKey(k.content), k]));
+  const refMap = {};   // 来源 "kpId|qId" → 目标 {kpId, qId}，收藏夹合并时按它对上题
+  const normText = s => String(s || '').replace(/\s+/g, '');
+  const mapQRefs = (srcKp, srcKpKey, localKp) => {
+    ['choice', 'fill_blank', 'short_answer'].forEach(t => {
+      const sqs = (srcKp.questions && srcKp.questions[t]) || [];
+      const lqs = (localKp.questions && localKp.questions[t]) || [];
+      const byQid = new Map(lqs.filter(q => q && q.id).map(q => [q.id, q]));
+      sqs.forEach(sq => {
+        if (!sq || !sq.id) return;
+        let lq = byQid.get(sq.id);
+        if (!lq) lq = lqs.find(x => x && x.text !== undefined && normText(x.text) === normText(sq.text));
+        if (lq && lq.id) refMap[srcKpKey + '|' + sq.id] = { kpId: localKp.id, qId: lq.id };
+      });
+    });
+  };
   let added = 0, updated = 0;
   (srcProject.kps || []).forEach(srcKp => {
+    const origKpId = srcKp.id;
     const local = byId.get(srcKp.id) || byKey.get(kpMatchKey(srcKp.content));
     if (!local) {
       if (!srcKp.id || byId.has(srcKp.id)) srcKp.id = uid();
@@ -958,9 +974,11 @@ function mergeProjectInto(target, srcProject) {
       target.kps.push(srcKp);
       byId.set(srcKp.id, srcKp);
       byKey.set(kpMatchKey(srcKp.content), srcKp);
+      mapQRefs(srcKp, origKpId || srcKp.id, srcKp);
       added++;
       return;
     }
+    mapQRefs(srcKp, origKpId || local.id, local);
     mergeProgressItem(local, {
       level: srcKp.currentLevel || 'choice',
       peak: srcKp._peakLevel || null,
@@ -974,6 +992,8 @@ function mergeProjectInto(target, srcProject) {
     });
     updated++;
   });
+  // 收藏夹：按夹名并入，只收能对上题的引用
+  if (typeof favMergeFromProject === 'function') favMergeFromProject(target, srcProject, refMap);
   return { added, updated };
 }
 
@@ -1163,6 +1183,7 @@ function clearAll() {
   });
   if (cleaned) saveImageBank();
   p.kps = [];
+  if (typeof favFolders === 'function') p.favoriteFolders = [];
   p.coolingPool = [];
   p.lastKilled = null;
   p._celebrated = false;

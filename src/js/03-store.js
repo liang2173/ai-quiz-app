@@ -49,7 +49,7 @@ function loadData() {
       if (recovered) {
         // Restore backup to main key so next load succeeds
         localStorage.setItem(STORE_KEY, backupRaw);
-        setTimeout(() => toast('⚠️ 检测到数据异常，已从本地备份恢复上次进度', 'warning'), 800);
+        setTimeout(() => toast('⚠️ 检测到数据异常，已从本地备份恢复上次进度', 'warn'), 800);
         return recovered;
       }
     } catch {}
@@ -57,10 +57,37 @@ function loadData() {
   }
 }
 
+// 存盘前剥掉运行态字段：当前题、选项打乱映射、临时作答标记都不进存档
+// （data.currentKP / data.currentQuestion 和题上的 _xxx 字段只在本次打开期间有用）
+function snapshotForSave(d) {
+  const out = Object.assign({}, d);
+  delete out.currentKP;
+  delete out.currentQuestion;
+  out.projects = (d.projects || []).map(p => {
+    const np = Object.assign({}, p);
+    np.kps = (p.kps || []).map(kp => {
+      if (!kp || !kp.questions) return kp;
+      const nq = {};
+      ['choice', 'fill_blank', 'short_answer'].forEach(lvl => {
+        nq[lvl] = (kp.questions[lvl] || []).map(q => {
+          if (!q) return q;
+          const c = {};
+          Object.keys(q).forEach(k => { if (k.charAt(0) !== '_') c[k] = q[k]; });
+          return c;
+        });
+      });
+      return Object.assign({}, kp, { questions: nq });
+    });
+    return np;
+  });
+  return out;
+}
+
 function saveData(d) {
   d._savedAt = Date.now();
+  const snap = snapshotForSave(d);
   let json = '';
-  try { json = JSON.stringify(d); } catch(e) { toast('数据序列化失败，请重试', 'error'); return; }
+  try { json = JSON.stringify(snap); } catch(e) { toast('数据序列化失败，请重试', 'error'); return; }
   // localStorage 只当快速启动缓存；写满后不再反复弹窗，交给 IndexedDB
   if (!_lsDisabled) {
     try {
@@ -70,10 +97,25 @@ function saveData(d) {
       localStorage.setItem(STORE_KEY, json);
     } catch(e) {
       _lsDisabled = true;
-      toast('localStorage 已满，后续进度自动存到 IndexedDB（容量更大）', 'warning');
+      toast('localStorage 已满，后续进度自动存到 IndexedDB（容量更大）', 'warn');
     }
   }
-  idbPut('kv', 'main', d).catch(e => {
+  scheduleIdbSave(snap);
+}
+
+// IndexedDB 写入做个轻量防抖：连续答题/切题时只在停顿后写一次，页面隐藏时立刻补写（见 15-boot）
+function scheduleIdbSave(snap) {
+  _idbPendingSnap = snap;
+  if (_idbSaveTimer) clearTimeout(_idbSaveTimer);
+  _idbSaveTimer = setTimeout(flushIdbSave, 300);
+}
+
+function flushIdbSave() {
+  if (_idbSaveTimer) { clearTimeout(_idbSaveTimer); _idbSaveTimer = null; }
+  const snap = _idbPendingSnap;
+  _idbPendingSnap = null;
+  if (!snap) return;
+  idbPut('kv', 'main', snap).catch(e => {
     if (_idbWarned) return;
     _idbWarned = true;
     console.error('IndexedDB 保存失败', e);
@@ -118,6 +160,7 @@ let _dbPromise = null;
 let _lsDisabled = false;
 let _idbWarned = false;
 let _idbSaveTimer = null;
+let _idbPendingSnap = null;
 
 function openAppDB() {
   if (_dbPromise) return _dbPromise;
@@ -192,7 +235,7 @@ async function loadDataAsync() {
     }
     if (local && local.projects && local.projects.length) {
       local._savedAt = local._savedAt || Date.now();
-      await idbPut('kv', 'main', local);
+      await idbPut('kv', 'main', snapshotForSave(local));
     }
     return local;
   } catch (e) {
