@@ -1001,6 +1001,8 @@ function drillFinishRound() {
 function resetDrill(kpId) {
   const kp = proj().kps.find(k => k.id === kpId);
   if (!kp) return;
+  const name = kpDisplayTitle(kp, '(未命名)');
+  if (!confirm('清零「' + name + '」的练习记录？\n\n会清掉这组的作答次数、对错标记、已掌握状态和本轮练习存档；同一批题在收藏夹里的统计也会一起清零，题目本身会保留。')) return;
   ['choice', 'fill_blank', 'short_answer'].forEach(t => {
     (kp.questions[t] || []).forEach(q => { q.tries = 0; q.correct = 0; q.lastWrong = false; q.lastPartial = false; q.partial = 0; });
   });

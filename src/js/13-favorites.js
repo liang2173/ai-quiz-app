@@ -414,6 +414,8 @@ function viewFavFolder(folderId) {
 
 function favRemoveFromFolder(folderId, kpId, qId) {
   const p = proj();
+  const f = favFolders(p).find(x => x && x.id === folderId);
+  if (!confirm('从收藏夹「' + (f ? f.name : '') + '」移出这道题？\n\n只移出收藏夹，题库里的题目和作答进度不会动；之后还能重新收藏。')) return;
   if (!favSetItem(p, folderId, kpId, qId, false)) return;
   favDropFolderSession(folderId);
   saveData(data);

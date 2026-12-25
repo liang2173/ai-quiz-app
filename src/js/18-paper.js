@@ -1041,8 +1041,10 @@ function paperDiscardDraft(draftId) {
   const p = proj();
   const drafts = paperDraftsOf(p);
   if (!drafts.length) return;
-  if (draftId && !drafts.some(x => x.id === draftId)) return;
-  if (!confirm('确定放弃这份未交卷的随机卷草稿吗？')) return;
+  const draft = draftId ? drafts.find(x => x.id === draftId) : null;
+  if (draftId && !draft) return;
+  const title = draft ? (draft.title || (draft.cfg && draft.cfg.title) || '随机组卷') : '这份未交卷的随机卷草稿';
+  if (!confirm('放弃草稿' + (draft ? '「' + title + '」' : '') + '？\n\n这份卷子还没交卷，放弃后作答和草稿都会删掉，没法恢复。')) return;
   paperRemoveDraft(p, draftId);
   saveData(data);
   renderPaperHist();
@@ -1179,7 +1181,7 @@ function renderPaperHist() {
       </div>
       <div class="btn-row">
         <button class="btn btn-sm btn-primary" onclick="paperResumeDraft(${did})" title="继续作答这份随机卷">▶ 继续作答</button>
-        <button class="btn btn-sm btn-ghost" onclick="paperDiscardDraft(${did})" title="放弃这份草稿">🗑</button>
+        <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="paperDiscardDraft(${did})" title="放弃这份草稿">🗑</button>
       </div>
     </div>`;
   }).join('');
@@ -1227,7 +1229,7 @@ function renderPaperHist() {
         ${atts.length > 1 ? `<button class="btn btn-sm btn-ghost" onclick="paperToggleAttempts(${rid})" title="展开这份卷子的历次作答">📜 作答记录（${atts.length}）</button>` : ''}
         <button class="btn btn-sm" onclick="paperRetry(${rid},false)" title="按这份卷子的题再考一遍（保留之前的作答记录）">🔁 重做整卷</button>
         ${bad ? `<button class="btn btn-sm btn-ghost" onclick="paperRetry(${rid},true)" title="只考最近一次做错或没全对的题">🎯 只重做错的</button>` : ''}
-        <button class="btn btn-sm btn-ghost" onclick="paperDelete(${rid})" title="删掉这份卷子及其全部作答记录">🗑</button>
+        <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="paperDelete(${rid})" title="删掉这份卷子及其全部作答记录">🗑</button>
       </div>
     </div>`;
   }).join('');
@@ -1323,6 +1325,11 @@ function paperDelete(id) {
   const list = paperList();
   const i = list.findIndex(x => x.id === id);
   if (i < 0) return;
+  const rec = list[i];
+  const title = rec.title || (rec.cfg && rec.cfg.title) || '随机组卷';
+  const atts = paperAttemptsOf(rec).length;
+  const attText = atts ? '它的 ' + atts + ' 次作答记录' : '它的作答记录';
+  if (!confirm('删除卷子「' + title + '」？\n\n会删掉这份卷子和' + attText + '；题库里的题目不会受影响。删了没法恢复。')) return;
   list.splice(i, 1);
   saveData(data);
   renderPaperHist();

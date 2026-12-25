@@ -320,7 +320,7 @@
       <div style="display:flex;gap:8px;">
         <button class="btn btn-sm btn-ghost" onclick="exportCurrentProject()">导出本项目</button>
         <button class="btn btn-sm btn-ghost" onclick="exportData()">导出全部</button>
-        <button class="btn btn-sm btn-danger" onclick="clearAll()">清空全部</button>
+        <button class="btn btn-sm btn-danger" onclick="clearAll()">清空本项目</button>
       </div>
     </div>
     <div class="kp-list" id="kpList">
@@ -454,7 +454,7 @@
       <button class="btn btn-ghost" onclick="document.getElementById('importFileInput').click()">导入题库 (JSON)</button>
       <button class="btn btn-ghost" onclick="exportProgressCard(false)">导出进度卡（仅进度）</button>
       <input type="file" id="importFileInput" accept=".json" style="display:none;" onchange="importData(event)">
-      <button class="btn btn-danger" onclick="clearAll()">清空所有数据</button>
+      <button class="btn btn-danger" onclick="clearAll()">清空当前项目数据</button>
     </div>
   </div>
 </div>

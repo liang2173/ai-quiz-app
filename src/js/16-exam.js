@@ -600,6 +600,13 @@ function jsonReset() {
   if (st) st.textContent = '';
 }
 
+function jsonClearSelection() {
+  const n = (_jsonState.files || []).length;
+  if (!n) { jsonReset(); return; }
+  if (!confirm('清空已选的 ' + n + ' 份题库文件？\n\n只会清掉这次导入预览里选的文件，不会影响已经导入的题库。')) return;
+  jsonReset();
+}
+
 async function jsonFilesChosen(ev) {
   const files = Array.from((ev && ev.target && ev.target.files) || []);
   if (!files.length) return;
@@ -734,7 +741,7 @@ function renderJsonPreview() {
       (studyGroups > 0 ? `<div style="font-size:.78rem;color:var(--warning);margin-top:6px;">有文件不符合刷题的三级题库结构，本次整批只能作为练习组导入。</div>` : '');
   box.innerHTML = rows + `<div style="margin-top:10px;">
     ${importBtns}
-    <button class="btn btn-ghost" onclick="jsonReset()">清空</button>
+    <button class="btn btn-ghost" onclick="jsonClearSelection()">清空</button>
   </div>`;
 }
 

@@ -69,6 +69,7 @@ Three methods:
 ### Data Safety
 
 - All data stored locally in browser LocalStorage
+- Deleting a project, knowledge point/practice group, random paper or folder — and clearing a project, resetting progress, discarding a draft or removing a question from a folder — always asks for confirmation before changing any data
 - Automatic `.json` backup download on every AI import (including question images)
 - Manual export/import with multi-project detection (restore all or merge), including question images
 

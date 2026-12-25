@@ -147,6 +147,8 @@ function deleteKP(kpId) {
 function resetKP(kpId) {
   const kp = proj().kps.find(k => k.id === kpId);
   if (!kp) return;
+  const name = kpDisplayTitle(kp, '(未命名)');
+  if (!confirm('重置「' + name + '」？\n\n会退回第一级，清掉连对次数、错题本标记、已斩杀状态和熟练度；题目不会删除，但当前刷题进度会归零。')) return;
   kp.currentLevel = getLevelOrder(kp)[0] || 'choice';
   kp.weight = 100;
   kp.hidden = false;

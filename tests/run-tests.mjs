@@ -3103,4 +3103,24 @@ test('练习组显示名：自定义名优先，原 content 保持不动', () =>
   assert.equal(kp.content, '第一章（练习组）');
 });
 
+console.log('\n[30] 删除类操作二次确认');
+
+test('所有用户可触发的删除/清空/重置操作都带 confirm 守卫', () => {
+  const guarded = [
+    ['08-study.js', 'deleteProject'],
+    ['09-bank.js', 'deleteKP'],
+    ['09-bank.js', 'resetKP'],
+    ['10-import-export.js', 'clearAll'],
+    ['13-drill.js', 'resetDrill'],
+    ['13-favorites.js', 'favDeleteFolder'],
+    ['13-favorites.js', 'favRemoveFromFolder'],
+    ['16-exam.js', 'jsonClearSelection'],
+    ['18-paper.js', 'paperDiscardDraft'],
+    ['18-paper.js', 'paperDelete']
+  ];
+  guarded.forEach(([file, name]) => {
+    assert.ok(fn(file, name).includes('confirm('), `${name} 缺少二次确认`);
+  });
+});
+
 console.log(`\n${passed} 项通过${process.exitCode ? '，存在失败' : '，全部通过'}\n`);
