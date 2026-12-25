@@ -460,6 +460,19 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
 .option-btn.selected:not(.correct):not(.wrong) { border-color: var(--primary); background: var(--primary-light, #eef2ff); box-shadow: 0 0 0 2px rgba(79,70,229,.18); }
 .option-btn.selected:not(.correct):not(.wrong) .opt-letter { background: var(--primary); color: #fff; }
 
+/* ── 题目页头部行（刷题「练习」/ 随机卷 / 模拟考共用）──
+   左信息、右按钮：按钮区不换行也不被压缩，信息区承担剩余宽度。
+   不能靠内容宽度自动换行——计时秒数或「已答 x/y」宽一个像素，按钮就会被挤到下一行来回跳。 */
+.quiz-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: nowrap; }
+.quiz-head-info { flex: 1 1 0; min-width: 0; font-size: .82rem; color: var(--text-secondary); }
+.quiz-head-info .quiz-timer { display: inline-block; min-width: 2.8em; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+.quiz-head-btns { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; flex-wrap: nowrap; white-space: nowrap; }
+@media (max-width: 960px) {
+  .quiz-head-row { flex-direction: column; align-items: stretch; gap: 8px; }
+  .quiz-head-info { flex: none; }
+  .quiz-head-btns { flex-wrap: wrap; }
+}
+
 /* ── 模拟考试 ── */
 .exam-sheet { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border); }
 .exam-dot { width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text-secondary); font-size: .78rem; cursor: pointer; font-family: inherit; }
@@ -8299,13 +8312,13 @@ function renderDrillQuestion() {
     : '本组整体进度（跨轮累计）：已作答＝做过至少一遍，已掌握＝最近一次全对';
 
   document.getElementById('drillHead').innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-      <div style="font-size:.82rem;color:var(--text-secondary);">
+    <div class="quiz-head-row">
+      <div class="quiz-head-info">
         <strong>${escapeHtml(srcTitle)}</strong>
         · <span class="${cur.retry ? 'drill-pos-retry' : ''}">${posText}</span>
         · <span id="drillProgText">本轮进度 ${done}/${total}</span>${modeText}
       </div>
-      <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;">
+      <div class="quiz-head-btns">
         ${favBtn}
         <button class="btn btn-sm btn-ghost" onclick="drillRestart()" title="清掉这次进度，从第 1 题重新开始">↺ 从头</button>
         <button class="btn btn-sm btn-ghost" onclick="exitDrill()" title="退出并保存本次练习进度（做过题后下次点「接着练」可继续）">退出练习</button>
@@ -13020,12 +13033,12 @@ function renderExamQuestion() {
     : escapeHtml(kpDisplayTitle(kp, '练习组'));
 
   document.getElementById('examHead').innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-      <div style="font-size:.82rem;color:var(--text-secondary);">
+    <div class="quiz-head-row">
+      <div class="quiz-head-info">
         <strong class="exam-kp-name">${headName}</strong><span class="exam-kp-sep"> · </span>第 ${st.idx + 1}/${st.list.length} 题<span class="exam-answered"> · 已答 ${answered}/${st.list.length}</span> · 满分 ${fmtScore(fullScore)} 分
-        · ⏱ <span id="examTimer">${examTimerText()}</span>${st.paper ? `<span id="examDraftState" style="font-size:.75rem;color:var(--text-muted);">${st.draftSavedAt ? ' · 草稿已保存 ' + escapeHtml(examClockText(st.draftSavedAt)) : ''}</span>` : ''}
+        · ⏱ <span id="examTimer" class="quiz-timer">${examTimerText()}</span>${st.paper ? `<span id="examDraftState" style="font-size:.75rem;color:var(--text-muted);">${st.draftSavedAt ? ' · 草稿已保存 ' + escapeHtml(examClockText(st.draftSavedAt)) : ''}</span>` : ''}
       </div>
-      <span class="exam-head-btns" style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center;">
+      <span class="quiz-head-btns">
         ${st.paper ? `<button class="btn btn-sm btn-ghost" onclick="paperPrintWindow(false)" title="按这份卷子的题序和选项顺序打印空白卷，可用纸笔作答">🖨 打印空白卷</button>` : ''}
         <button class="btn btn-sm btn-primary" onclick="examSubmit()">交卷</button>
         <button class="btn btn-sm btn-ghost" onclick="exitExam()" title="${st.paper ? '保存草稿并返回列表，之后可从「卷子记录」继续作答（计时暂停）' : '退出本次模拟考试并返回列表（未交卷作答不保留）'}">${st.paper ? '暂存并退出' : '退出（不交卷）'}</button>
@@ -13167,8 +13180,8 @@ function renderExamSheet() {
   const answered = st.list.filter(x => !examAnswerEmpty(st.answers[x.q.id], x.q)).length;
   const head = document.getElementById('examHead');
   if (head) {
-    const m = head.querySelector('div');
-    if (m) m.innerHTML = m.innerHTML.replace(/已答 \d+\/\d+/, `已答 ${answered}/${st.list.length}`);
+    const ansEl = head.querySelector('.exam-answered');
+    if (ansEl) ansEl.textContent = ` · 已答 ${answered}/${st.list.length}`;
   }
   box.innerHTML = st.list.map((x, i) => {
     const done = !examAnswerEmpty(st.answers[x.q.id], x.q);

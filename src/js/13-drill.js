@@ -529,13 +529,13 @@ function renderDrillQuestion() {
     : '本组整体进度（跨轮累计）：已作答＝做过至少一遍，已掌握＝最近一次全对';
 
   document.getElementById('drillHead').innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-      <div style="font-size:.82rem;color:var(--text-secondary);">
+    <div class="quiz-head-row">
+      <div class="quiz-head-info">
         <strong>${escapeHtml(srcTitle)}</strong>
         · <span class="${cur.retry ? 'drill-pos-retry' : ''}">${posText}</span>
         · <span id="drillProgText">本轮进度 ${done}/${total}</span>${modeText}
       </div>
-      <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;">
+      <div class="quiz-head-btns">
         ${favBtn}
         <button class="btn btn-sm btn-ghost" onclick="drillRestart()" title="清掉这次进度，从第 1 题重新开始">↺ 从头</button>
         <button class="btn btn-sm btn-ghost" onclick="exitDrill()" title="退出并保存本次练习进度（做过题后下次点「接着练」可继续）">退出练习</button>

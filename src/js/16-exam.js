@@ -1529,12 +1529,12 @@ function renderExamQuestion() {
     : escapeHtml(kpDisplayTitle(kp, '练习组'));
 
   document.getElementById('examHead').innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-      <div style="font-size:.82rem;color:var(--text-secondary);">
+    <div class="quiz-head-row">
+      <div class="quiz-head-info">
         <strong class="exam-kp-name">${headName}</strong><span class="exam-kp-sep"> · </span>第 ${st.idx + 1}/${st.list.length} 题<span class="exam-answered"> · 已答 ${answered}/${st.list.length}</span> · 满分 ${fmtScore(fullScore)} 分
-        · ⏱ <span id="examTimer">${examTimerText()}</span>${st.paper ? `<span id="examDraftState" style="font-size:.75rem;color:var(--text-muted);">${st.draftSavedAt ? ' · 草稿已保存 ' + escapeHtml(examClockText(st.draftSavedAt)) : ''}</span>` : ''}
+        · ⏱ <span id="examTimer" class="quiz-timer">${examTimerText()}</span>${st.paper ? `<span id="examDraftState" style="font-size:.75rem;color:var(--text-muted);">${st.draftSavedAt ? ' · 草稿已保存 ' + escapeHtml(examClockText(st.draftSavedAt)) : ''}</span>` : ''}
       </div>
-      <span class="exam-head-btns" style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center;">
+      <span class="quiz-head-btns">
         ${st.paper ? `<button class="btn btn-sm btn-ghost" onclick="paperPrintWindow(false)" title="按这份卷子的题序和选项顺序打印空白卷，可用纸笔作答">🖨 打印空白卷</button>` : ''}
         <button class="btn btn-sm btn-primary" onclick="examSubmit()">交卷</button>
         <button class="btn btn-sm btn-ghost" onclick="exitExam()" title="${st.paper ? '保存草稿并返回列表，之后可从「卷子记录」继续作答（计时暂停）' : '退出本次模拟考试并返回列表（未交卷作答不保留）'}">${st.paper ? '暂存并退出' : '退出（不交卷）'}</button>
@@ -1676,8 +1676,8 @@ function renderExamSheet() {
   const answered = st.list.filter(x => !examAnswerEmpty(st.answers[x.q.id], x.q)).length;
   const head = document.getElementById('examHead');
   if (head) {
-    const m = head.querySelector('div');
-    if (m) m.innerHTML = m.innerHTML.replace(/已答 \d+\/\d+/, `已答 ${answered}/${st.list.length}`);
+    const ansEl = head.querySelector('.exam-answered');
+    if (ansEl) ansEl.textContent = ` · 已答 ${answered}/${st.list.length}`;
   }
   box.innerHTML = st.list.map((x, i) => {
     const done = !examAnswerEmpty(st.answers[x.q.id], x.q);
