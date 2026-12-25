@@ -1,6 +1,6 @@
 # 🧠 AI Memo — Immersive Spaced-Repetition Quiz System
 
-An AI-powered memory reinforcement tool built on cognitive science. Upload your study notes, let AI generate multi-level quiz questions, and let the spaced-repetition algorithm handle your review schedule.
+A single-file, pure front-end quiz app — no sign-up, data stays in your browser. Generate questions from your study materials with AI, or import question-bank JSON prepared by an AI agent. Banks with a `knowledge` tag advance through Choice → Fill-in-blank → Short-answer with spaced review; full banks can also be drilled as practice sets, organized into favorites folders, mixed into random papers and mock exams with full attempt history. On-demand AI Deep Analysis and follow-up Q&A are built in.
 
 > 🤖 **Hand the repo link to any AI agent**: Doubao, Codex, Claude and others will read [SKILL.md](./SKILL.md) and [AGENTS.md](./AGENTS.md), then turn your lecture recordings/transcripts, annotated PDF textbook pages, notes, homework or past papers into a source-anchored topic list and a standard question-bank JSON that imports directly — no API key needed. Live app: https://liang2173.github.io/ai-quiz-app/
 
