@@ -55,7 +55,7 @@ function renderKPItem(list, kp) {
         <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();startDrill(${jsStr(kp.id)},'seq')">▶ 练这组</button>
         <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();renameDrillPrompt(${jsStr(kp.id)})" title="只改显示名称，不影响题目和进度">✎ 改名</button>
         <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();resetDrill(${jsStr(kp.id)})">清零记录</button>
-        <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="event.stopPropagation();deleteKP(${jsStr(kp.id)})" title="把这一组连同题目、进度一起删掉，不可恢复">🗑 删除</button>
+        <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="event.stopPropagation();deleteKP(${jsStr(kp.id)})" title="把这一组连同题目、进度一起删掉（不可恢复）；收藏夹里这一组的收藏也会移出，已交卷答卷仍可回看">🗑 删除</button>
       </div>
     `;
     list.appendChild(div);
@@ -88,7 +88,7 @@ function renderKPItem(list, kp) {
 }
 
 // 删除一整组（练习组或知识点）：题、进度、专属图片一起清掉，不可恢复。
-// 只想到此为止不再刷、但想留着题看的，用「斩杀」。
+// 替代入口按类型区分：知识点可用「斩杀」只停不刷；练习组没有斩杀，用「清零记录」只清进度。
 function deleteKP(kpId) {
   const p = proj();
   const i = (p.kps || []).findIndex(k => k.id === kpId);
@@ -97,17 +97,26 @@ function deleteKP(kpId) {
   const types = ['choice', 'fill_blank', 'short_answer'];
   const totalQ = types.reduce((s, t) => s + ((kp.questions && kp.questions[t]) || []).length, 0);
   const name = kpDisplayTitle(kp, '(未命名)');
-  if (!confirm('删除「' + name + '」？\n\n这一组 ' + totalQ + ' 题会从题库里彻底移除，做过的记录一起清掉，删了没法恢复。\n（只想不再刷、但留着题目，用「斩杀」）')) return;
+  const examUsed = typeof examUsesKp === 'function' && examUsesKp(kpId);
+  const examActive = examUsed && typeof examIsActive === 'function' && examIsActive();
+  const examExtra = examActive
+    ? (examState.paper
+      ? '\n\n注意：当前正在进行的随机卷包含这一组的题目，删除会结束这场考试（已答内容会先保存草稿，再打开时跳过已删题）。'
+      : '\n\n注意：当前正在进行的模拟考试属于这一组，删除会结束这场未交卷的考试。')
+    : '';
+  const altTip = kp.drill
+    ? '（只想清空做题记录、留着题目，可点卡片上的「清零记录」）'
+    : '（只想暂时不再刷、但留着题目，用「斩杀」）';
+  const sideTip = '\n收藏夹里属于这一组的收藏也会一并移出；已交卷的答卷快照仍保留可回看。';
+  if (!confirm('删除「' + name + '」？\n\n这一组 ' + totalQ + ' 题会从题库里彻底移除，做过的记录一起清掉，删了没法恢复。\n' + altTip + sideTip + examExtra)) return;
 
-  // 图片回收：只删这组独占的，别的组还在用的留着
+  // 图片回收：只删这组独占的；别的题、模考快照、旧卷子记录/草稿快照还在引用的图都留着
   const mine = kpImageIds(kp);
   if (mine.size) {
-    const shared = new Set();
+    const shared = retainedImageIdsExcludingKp(p, kpId);
     (data.projects || []).forEach(other => {
-      (other.kps || []).forEach(k => {
-        if (other === p && k.id === kpId) return;
-        kpImageIds(k).forEach(imgId => shared.add(imgId));
-      });
+      if (other === p) return;
+      projectRetainedImageIds(other).forEach(imgId => shared.add(imgId));
     });
     let cleaned = 0;
     mine.forEach(id => {
@@ -126,14 +135,25 @@ function deleteKP(kpId) {
     document.getElementById('drillDone').style.display = 'none';
     document.getElementById('drillListCard').style.display = '';
   }
-  if (typeof examState !== 'undefined' && examState && examState.kpId === kpId) {
-    if (examState.timer) clearInterval(examState.timer);
-    examState = null;
-    const ec = document.getElementById('examCard');
-    if (ec) ec.style.display = 'none';
-  }
 
   (p.kps || []).splice(i, 1);
+  if (typeof examState !== 'undefined' && examState && typeof examUsesKp === 'function' && examUsesKp(kpId)) {
+    const st = examState;
+    // 已交卷的随机卷结果页用内存里的题目快照渲染、不依赖题库，留着给用户继续看解析；其余安全收尾
+    const keepSubmittedPaperResult = !!st.paper && (st.submitted || !!st.result);
+    if (!keepSubmittedPaperResult) {
+      if (!st.submitted && st.paper && typeof examStashActivePaper === 'function') {
+        examStashActivePaper();   // 先把已答内容写进草稿，草稿里已删的题在恢复时会自动跳过
+      }
+      if (st.timer) clearInterval(st.timer);
+      examState = null;
+      const ec = document.getElementById('examCard');
+      const er = document.getElementById('examResult');
+      if (ec) ec.style.display = 'none';
+      if (er) er.style.display = 'none';
+      document.getElementById('drillListCard').style.display = '';
+    }
+  }
   data.currentKP = null;
   data.currentQuestion = null;
   saveData(data);
@@ -148,7 +168,7 @@ function resetKP(kpId) {
   const kp = proj().kps.find(k => k.id === kpId);
   if (!kp) return;
   const name = kpDisplayTitle(kp, '(未命名)');
-  if (!confirm('重置「' + name + '」？\n\n会退回第一级，清掉连对次数、错题本标记、已斩杀状态和熟练度；题目不会删除，但当前刷题进度会归零。')) return;
+  if (!confirm('重置「' + name + '」？\n\n会退回起始题型（第一个有题的等级），清掉连对次数、错题本标记、已斩杀状态和熟练度；题目不会删除，但当前刷题进度会归零。')) return;
   kp.currentLevel = getLevelOrder(kp)[0] || 'choice';
   kp.weight = 100;
   kp.hidden = false;

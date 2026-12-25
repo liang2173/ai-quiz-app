@@ -167,11 +167,13 @@ function qaBarHtml(q) {
 // 答完才挂解析条：题目主体渲染时还没有"已作答"这回事，所以放在判分之后
 // 练习和刷题各有各的容器，同一时刻只留一份，避免 id 撞车后按钮点到别人家
 let qaCurQ = null;
+let qaCurHostId = 'drillBody';
 
 function qaMount(q, hostId) {
   const host = document.getElementById(hostId || 'drillBody');
   if (!host) return;
   qaCurQ = q;
+  qaCurHostId = host.id;
   // 只摘掉别处的解析条，别动人家的题面
   document.querySelectorAll('[data-qa-host]').forEach(h => {
     if (h.id === host.id) return;
@@ -227,8 +229,9 @@ function qaConfirmOpen(isRegen) {
   o.innerHTML = `<div class="overlay-card qa-confirm">
     <div style="font-size:1.9rem;line-height:1;">🔍</div>
     <h3>${isRegen ? '重新生成这道题的解析？' : '这道题要调用一次 AI 解析'}</h3>
-    <p>解析会直接讲答案和每个错项，没作答前点开会剧透。<br>
-    生成后存在本地，以后再看不会重复调用；只有点「重新生成」才会再花一次。</p>
+    <p>${isRegen
+      ? '会重新调用一次 AI（这次会再花一次），用当前题目内容覆盖这份解析。<br>之前聊过的追问记录会保留。'
+      : '会按这道题做一次 AI 解析：核对题目自洽、讲考点，并按题型讲清选项、每空依据或得分点，再给易混点和记法。<br>生成后存在本地，以后再看不再调用；只有点「重新生成」才会再花一次。'}</p>
     <div class="btn-row" style="justify-content:center;margin-top:0;">
       <button class="btn btn-ghost" onclick="qaConfirmClose()">先不用</button>
       <button class="btn btn-primary" onclick="qaRun()">开始解析</button>
@@ -248,6 +251,7 @@ async function qaRun() {
   if (!q || qaBusy) return;
   qaConfirmClose();
   if (!(settings.apiKey || '').trim()) {
+    if (typeof closeExamQaOverlay === 'function') closeExamQaOverlay(false);
     toast('请先在「设置」页填写 API Key', 'error');
     switchTab('settings');
     return;
@@ -351,6 +355,7 @@ async function qaAsk() {
   const text = (ta.value || '').trim();
   if (!text) { ta.focus(); return; }
   if (!(settings.apiKey || '').trim()) {
+    if (typeof closeExamQaOverlay === 'function') closeExamQaOverlay(false);
     toast('请先在「设置」页填写 API Key', 'error');
     switchTab('settings');
     return;

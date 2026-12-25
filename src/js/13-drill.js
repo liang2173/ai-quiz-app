@@ -126,7 +126,7 @@ function renderDrillList() {
         </div>
         <div class="drill-btns">
           <button class="btn btn-sm btn-primary" onclick="startDrill(${jsStr(kp.id)},'seq')" title="${startTitle}">${startLabel}</button>
-          <button class="btn btn-sm" onclick="startExam(${jsStr(kp.id)})" title="整份原题重做：计时、交卷、算总分">📝 模拟考试</button>
+          <button class="btn btn-sm" onclick="startExam(${jsStr(kp.id)})" title="整份原题重做：计时、交卷、算总分（中途离开练习页会暂停计时并保留作答）">📝 模拟考试</button>
           ${hist.length ? `<button class="btn btn-sm btn-ghost" onclick="openDrillExamHistory(${jsStr(kp.id)})" title="查看历次模拟考试并回看答卷">📜 模考记录${hist.length > 1 ? '（' + hist.length + '）' : ''}</button>` : ''}
           ${s.wrong ? `<button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'wrong')" title="只刷这一组里做错过的题">🔁 只练错题</button>` : ''}
           ${(s.wrong + s.partial) ? `<button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'weak')" title="只刷做错或没全对的题，全对的跳过">🎯 只练没全对的</button>` : ''}
@@ -287,20 +287,31 @@ function drillHasProgress(st) {
   return st.idx > 0 || !!st.answered || (st.wrongIds || []).length > 0 || (st.partialIds || []).length > 0;
 }
 
-// 从模拟作业/试卷切回练习：先把卷面收掉
+// 从模拟作业/试卷切回练习：先把卷面收掉；活动考试需确认，随机卷先存草稿再退出
+// 返回 true 表示可以继续开练习，false 表示用户取消
 function closeExamForDrill() {
-  if (examState) {
-    if (examState.timer) clearInterval(examState.timer);
-    examState = null;
-    const ec = document.getElementById('examCard');
-    const er = document.getElementById('examResult');
-    if (ec) ec.style.display = 'none';
-    if (er) er.style.display = 'none';
+  if (!examState) return true;
+  if (typeof examIsActive === 'function' && examIsActive()) {
+    const inPaper = typeof examActiveHasPaper === 'function' && examActiveHasPaper();
+    const msg = inPaper
+      ? '当前随机卷还没交卷。开始练习会先暂存本卷草稿并退出这场考试（之后可从「卷子记录」继续作答），是否继续？'
+      : '当前模拟考试还没交卷。开始练习会退出本次考试，未交卷的作答不会保留，是否继续？';
+    if (!confirm(msg)) return false;
   }
+  if (examState.paper && !examState.submitted && typeof examStashActivePaper === 'function') {
+    examStashActivePaper();
+  }
+  if (examState.timer) clearInterval(examState.timer);
+  examState = null;
+  const ec = document.getElementById('examCard');
+  const er = document.getElementById('examResult');
+  if (ec) ec.style.display = 'none';
+  if (er) er.style.display = 'none';
+  return true;
 }
 
 function startDrill(kpId, mode, opts) {
-  closeExamForDrill();
+  if (!closeExamForDrill()) return;
   const kp = proj().kps.find(k => k.id === kpId);
   if (!kp) return;
   const m = mode || 'seq';
@@ -378,7 +389,7 @@ function drillFolderSnapMatches(snap, folder, p) {
 
 // 收藏夹练习：和练习组同一套引擎，只是来源换成夹、题目跨组
 function startFolderDrill(folderId, mode, opts) {
-  closeExamForDrill();
+  if (!closeExamForDrill()) return;
   const p = proj();
   const folder = favFolders(p).find(f => f.id === folderId);
   if (!folder) return;
@@ -527,7 +538,7 @@ function renderDrillQuestion() {
       <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;">
         ${favBtn}
         <button class="btn btn-sm btn-ghost" onclick="drillRestart()" title="清掉这次进度，从第 1 题重新开始">↺ 从头</button>
-        <button class="btn btn-sm btn-ghost" onclick="exitDrill()">退出练习</button>
+        <button class="btn btn-sm btn-ghost" onclick="exitDrill()" title="退出并保存本次练习进度（做过题后下次点「接着练」可继续）">退出练习</button>
       </div>
     </div>
     <div class="progress-bar drill-bar" id="drillProgBar" title="本轮已过 ${done} 题，共 ${total} 题（答错的题会隔几道插回来重做，不重复占名额）"><div class="progress-fill" id="drillProgFill" style="width:${pct}%"></div></div>

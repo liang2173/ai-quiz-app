@@ -782,7 +782,7 @@ function manualImport() {
 // 单项目导出时只带它引用到的图片，进度卡和题库迁移都不怕丢图
 function collectProjectImages(p) {
   const out = {};
-  projectImageIds(p).forEach(id => {
+  projectRetainedImageIds(p).forEach(id => {
     const rec = imageBank[id];
     if (rec && safeImageDataUrl(rec.dataUrl)) out[id] = rec;
   });
@@ -813,15 +813,16 @@ function loadImagesFrom(obj, replace) {
 function exportData() {
   const exportObj = { type: 'full_backup', projects: data.projects, activeProjectId: data.activeProjectId, images: imageBank, version: '3.0', exportedAt: new Date().toISOString() };
   downloadJSON(exportObj, backupFileName('全部项目', new Date()));
-  toast('全部项目已导出，请妥善保存此文件', 'success');
+  toast('全部项目已导出（含题目、图片、进度和卷子/草稿记录），请妥善保存此文件', 'success');
 }
 
 function exportCurrentProject() {
   const p = proj();
-  if (!p || (p.kps || []).length === 0) { toast('当前项目没有知识点，无需导出', 'error'); return; }
+  const hasContent = p && ((p.kps || []).length > 0 || (p.papers || []).length > 0 || (p.paperDrafts || []).length > 0);
+  if (!hasContent) { toast('当前项目没有可导出的题目或记录', 'error'); return; }
   const exportObj = { type: 'single_project', projectName: p.name, project: p, images: collectProjectImages(p), version: '3.0', exportedAt: new Date().toISOString() };
   downloadJSON(exportObj, backupFileName(p.name, new Date()));
-  toast('"' + p.name + '" 已导出（不含其他项目进度）', 'success');
+  toast('"' + p.name + '" 已导出（含题目、图片与练习/考试记录）', 'success');
 }
 
 // ──────────────────────────────────────
@@ -844,12 +845,23 @@ function questionStreaks(kp) {
   return out;
 }
 
-// 练习组的练习记录：每题 [做过次数, 答对次数, 上次是否答错]
+// 练习组的练习记录：每题 [做过次数, 答对次数, 上次是否答错]（进度卡导出格式保持不变）
 function drillStats(kp) {
   const out = {};
   ['choice', 'fill_blank', 'short_answer'].forEach(t => {
     ((kp.questions && kp.questions[t]) || []).forEach(q => {
       if (q.id) out[q.id] = [q.tries || 0, q.correct || 0, q.lastWrong ? 1 : 0];
+    });
+  });
+  return out;
+}
+
+// 项目合并用的完整练习状态：在前三位基础上多带 [上次是否部分对, 部分对次数]
+function drillFullStats(kp) {
+  const out = {};
+  ['choice', 'fill_blank', 'short_answer'].forEach(t => {
+    ((kp.questions && kp.questions[t]) || []).forEach(q => {
+      if (q.id) out[q.id] = [q.tries || 0, q.correct || 0, q.lastWrong ? 1 : 0, q.lastPartial ? 1 : 0, q.partial || 0];
     });
   });
   return out;
@@ -934,25 +946,257 @@ function mergeProgressItem(kp, item) {
   if (!kp._peakLevel || (LEVEL_RANK[item.peak] || 0) > (LEVEL_RANK[kp._peakLevel] || 0)) {
     if (item.peak) kp._peakLevel = item.peak;
   }
-  // 练习组：轮数取多、每题次数取多、错题取并集
+  // 练习组：轮数取多、每题次数取多、错题取并集（含部分对状态）
   if (kp.drill && item.drill) {
     kp.drillRounds = Math.max(kp.drillRounds || 0, item.drill.rounds || 0);
     const stats = item.drill.stats || {};
     ['choice', 'fill_blank', 'short_answer'].forEach(t => {
       ((kp.questions && kp.questions[t]) || []).forEach(q => {
         const s = stats[q.id];
-        if (!s) return;
+        if (!Array.isArray(s)) return;
         q.tries = Math.max(q.tries || 0, s[0] || 0);
         q.correct = Math.max(q.correct || 0, s[1] || 0);
         q.lastWrong = !!(q.lastWrong || s[2]);
+        q.lastPartial = !!(q.lastPartial || s[3]);
+        if (s[4]) q.partial = Math.max(q.partial || 0, s[4]);
       });
     });
   }
 }
 
+// ── 数据合并辅助（纯数据操作，方便单测；不改动 src 输入对象） ──
+
+function mergeClone(obj) {
+  try { return JSON.parse(JSON.stringify(obj)); }
+  catch (e) { return obj; }
+}
+
+// 把以来源题 id 为键的统计表（streaks / drill stats）映射为目标题 id，映射不到的保留原键
+function remapStatsByQid(stats, mapQid) {
+  const out = {};
+  if (!stats || typeof stats !== 'object') return out;
+  const fn = typeof mapQid === 'function' ? mapQid : (x => x);
+  Object.keys(stats).forEach(k => {
+    const nk = fn(k);
+    if (out[nk] === undefined || Array.isArray(stats[k])) out[nk] = stats[k];
+  });
+  return out;
+}
+
+// 合并练习组/知识点的模拟考试历史与快照：按 id 去重、按时间升序、只保留最近 maxHistory 次及其快照
+function mergeExamHistoryRecords(kp, srcHistory, srcSnaps, maxHistory = 20, mapQid, mapKpId) {
+  if (!kp || typeof kp !== 'object') return 0;
+  if (!Array.isArray(kp.examHistory)) kp.examHistory = [];
+  if (!kp.examSnaps || typeof kp.examSnaps !== 'object') kp.examSnaps = {};
+  const remapRow = r => {
+    if (!r || typeof r !== 'object') return r;
+    const c = mergeClone(r);
+    if (c.qid && typeof mapQid === 'function') c.qid = mapQid(c.qid);
+    if (c.kpId && typeof mapKpId === 'function') c.kpId = mapKpId(c.kpId);
+    return c;
+  };
+  const remapHist = h => {
+    const c = mergeClone(h);
+    if (c && Array.isArray(c.rows)) c.rows = c.rows.map(remapRow);
+    return c;
+  };
+  const history = kp.examHistory.map(h => mergeClone(h));
+  const byId = new Map();
+  history.forEach((h, i) => {
+    const key = (h && h.id) || ('idx_' + i + '_' + ((h && h.at) || 0));
+    byId.set(key, i);
+  });
+  let added = 0;
+  (Array.isArray(srcHistory) ? srcHistory : []).forEach(h => {
+    if (!h || typeof h !== 'object') return;
+    const key = h.id || ('src_' + (h.at || 0) + '_' + (h.score || 0));
+    const mapped = remapHist(h);
+    if (byId.has(key)) {
+      const idx = byId.get(key);
+      // 同一次考试若一边已完成自评、另一边还有待自评，保留自评更完整的一边
+      if ((h.selfPending || 0) < (history[idx].selfPending || 0)) history[idx] = mapped;
+      return;
+    }
+    byId.set(key, history.length);
+    history.push(mapped);
+    added++;
+  });
+  history.sort((a, b) => (Number(a && a.at) || 0) - (Number(b && b.at) || 0));
+  const kept = maxHistory > 0 && history.length > maxHistory ? history.slice(history.length - maxHistory) : history;
+  kp.examHistory = kept;
+  const mergedSnaps = {};
+  const keyOf = qid => (typeof mapQid === 'function' ? mapQid(qid) : qid);
+  Object.keys(kp.examSnaps || {}).forEach(qid => { mergedSnaps[keyOf(qid)] = kp.examSnaps[qid]; });
+  if (srcSnaps && typeof srcSnaps === 'object') {
+    Object.keys(srcSnaps).forEach(qid => {
+      const nk = keyOf(qid);
+      if (!mergedSnaps[nk] && srcSnaps[qid]) mergedSnaps[nk] = mergeClone(srcSnaps[qid]);
+    });
+  }
+  if (kept.length) {
+    const liveQids = new Set();
+    kept.forEach(h => (Array.isArray(h.rows) ? h.rows : []).forEach(r => { if (r && r.qid) liveQids.add(r.qid); }));
+    Object.keys(mergedSnaps).forEach(qid => { if (!liveQids.has(qid)) delete mergedSnaps[qid]; });
+  }
+  kp.examSnaps = mergedSnaps;
+  return added;
+}
+
+// 合并已交卷随机卷记录：同 id 合并各次作答（按 attempt.id 去重、时间降序）与快照，按最新时间降序排列
+function mergePapersRecordsInto(targetPapers, srcPapers, mapKpId, maxAttempts = 10, maxPapers = 20) {
+  const mapFn = typeof mapKpId === 'function' ? mapKpId : (x => x);
+  const remapItems = items => (Array.isArray(items) ? items : []).map(it => {
+    if (!it || typeof it !== 'object') return it;
+    const c = mergeClone(it);
+    if (c.kpId) c.kpId = mapFn(c.kpId);
+    return c;
+  });
+  const remapAttempt = att => {
+    const a = mergeClone(att || {});
+    a.items = remapItems(a.items);
+    a.rows = (Array.isArray(a.rows) ? a.rows : []).map(r => {
+      if (r && r.kpId) r.kpId = mapFn(r.kpId);
+      return r;
+    });
+    return a;
+  };
+  const out = (Array.isArray(targetPapers) ? targetPapers : []).map(rec => {
+    const r = mergeClone(rec || {});
+    if (Array.isArray(r.attempts)) r.attempts = r.attempts.map(remapAttempt);
+    return r;
+  });
+  const byId = new Map();
+  out.forEach((r, i) => byId.set(r.id || ('rec_' + i), i));
+
+  (Array.isArray(srcPapers) ? srcPapers : []).forEach(src => {
+    if (!src || typeof src !== 'object') return;
+    const key = src.id || ('src_' + (src.at || 0) + '_' + (src.title || ''));
+    if (!byId.has(key)) {
+      const r = mergeClone(src);
+      if (Array.isArray(r.attempts)) r.attempts = r.attempts.map(remapAttempt);
+      if (Array.isArray(r.items)) r.items = remapItems(r.items);
+      byId.set(key, out.length);
+      out.push(r);
+      return;
+    }
+    const dst = out[byId.get(key)];
+    dst.snaps = mergeClone(Object.assign({}, src.snaps || {}, dst.snaps || {}));
+    if (!dst.title && src.title) dst.title = src.title;
+    if (!dst.origin && src.origin) dst.origin = src.origin;
+    dst.cfg = Object.assign({}, src.cfg || {}, dst.cfg || {});
+    if (dst.title) dst.cfg.title = dst.title;
+    const attMap = new Map();
+    const mergedAtt = [];
+    const pushAtt = (raw, fromDst) => {
+      if (!raw || typeof raw !== 'object') return;
+      const k = raw.id || ('att_' + (raw.at || 0));
+      if (attMap.has(k)) {
+        const idx = attMap.get(k);
+        if (!fromDst && (raw.selfPending || 0) < (mergedAtt[idx].selfPending || 0)) mergedAtt[idx] = remapAttempt(raw);
+        return;
+      }
+      attMap.set(k, mergedAtt.length);
+      mergedAtt.push(remapAttempt(raw));
+    };
+    (Array.isArray(dst.attempts) ? dst.attempts : []).forEach(a => pushAtt(a, true));
+    (Array.isArray(src.attempts) ? src.attempts : []).forEach(a => pushAtt(a, false));
+    mergedAtt.sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0));
+    dst.attempts = maxAttempts > 0 && mergedAtt.length > maxAttempts ? mergedAtt.slice(0, maxAttempts) : mergedAtt;
+    if (dst.attempts.length) {
+      const latest = dst.attempts[0];
+      dst.at = latest.at || dst.at;
+      dst.seconds = latest.seconds != null ? latest.seconds : dst.seconds;
+      dst.full = latest.full != null ? latest.full : dst.full;
+      dst.score = latest.score != null ? latest.score : dst.score;
+      dst.selfPending = latest.selfPending || 0;
+      if (Array.isArray(latest.items) && latest.items.length) dst.items = remapItems(latest.items);
+    }
+  });
+  out.sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0));
+  return maxPapers > 0 && out.length > maxPapers ? out.slice(0, maxPapers) : out;
+}
+
+// 合并未交卷随机卷草稿：同 id 取更新时间较新的一份，按更新时间降序排列
+function mergePaperDraftsInto(targetDrafts, srcDrafts, mapKpId, maxDrafts = 20) {
+  const mapFn = typeof mapKpId === 'function' ? mapKpId : (x => x);
+  const prep = raw => {
+    const d = mergeClone(raw || {});
+    if (!Array.isArray(d.items)) d.items = [];
+    d.items = d.items.map(it => {
+      if (!it || typeof it !== 'object') return it;
+      const c = mergeClone(it);
+      if (c.kpId) c.kpId = mapFn(c.kpId);
+      return c;
+    });
+    return d;
+  };
+  const out = (Array.isArray(targetDrafts) ? targetDrafts : []).filter(Boolean).map(prep);
+  const idxOf = new Map();
+  out.forEach((d, i) => { if (d.id) idxOf.set(d.id, i); });
+  (Array.isArray(srcDrafts) ? srcDrafts : []).filter(Boolean).forEach(raw => {
+    if (!raw.id) return;
+    if (!idxOf.has(raw.id)) {
+      idxOf.set(raw.id, out.length);
+      out.push(prep(raw));
+      return;
+    }
+    const i = idxOf.get(raw.id);
+    const curTime = Number(out[i].updatedAt || out[i].at) || 0;
+    const newTime = Number(raw.updatedAt || raw.at) || 0;
+    if (newTime > curTime) out[i] = prep(raw);
+  });
+  out.sort((a, b) => (Number(b.updatedAt || b.at) || 0) - (Number(a.updatedAt || a.at) || 0));
+  return maxDrafts > 0 && out.length > maxDrafts ? out.slice(0, maxDrafts) : out;
+}
+
+// 合并练习中的未交卷进度存档：key 形如 "kpId|mode" 或 "fav:folderId|mode"，需跟着合并后的新 id 改写
+// 存档引用不到目标项目里的组/夹时跳过（恢复时也会按题集匹配自动作废）
+function mergeDrillSessionsInto(targetMap, srcMap, kpIdMap, folderIdMap) {
+  const out = Object.assign({}, targetMap || {});
+  const kpMap = kpIdMap || {};
+  const fMap = folderIdMap || {};
+  const src = srcMap && typeof srcMap === 'object' ? srcMap : {};
+  Object.keys(src).forEach(key => {
+    const snap = src[key];
+    if (!snap || typeof snap !== 'object') return;
+    const sep = key.lastIndexOf('|');
+    if (sep < 0) return;
+    const srcPart = key.slice(0, sep);
+    const modePart = key.slice(sep + 1);
+    let dstSource = '';
+    let dstFolderId = null;
+    let dstKpId = null;
+    if (srcPart.indexOf('fav:') === 0) {
+      const fid = srcPart.slice(4);
+      dstFolderId = fMap[fid] || null;
+      if (!dstFolderId) return;
+      dstSource = 'fav:' + dstFolderId;
+    } else {
+      dstKpId = kpMap[srcPart] || null;
+      if (!dstKpId) return;
+      dstSource = dstKpId;
+    }
+    const newKey = dstSource + '|' + (modePart || snap.mode || 'seq');
+    if (out[newKey] && (Number(out[newKey].savedAt) || 0) >= (Number(snap.savedAt) || 0)) return;
+    const copy = mergeClone(snap);
+    copy.kpId = dstKpId;
+    copy.folderId = dstFolderId;
+    if (Array.isArray(copy.ids)) {
+      copy.ids = copy.ids.map(it => {
+        if (!it || typeof it !== 'object' || !it.kpId) return it;
+        return Object.assign({}, it, { kpId: kpMap[it.kpId] || it.kpId });
+      });
+    }
+    out[newKey] = copy;
+  });
+  return out;
+}
+
 // 把来源项目的知识点并入目标项目：同一条（先认 id，再认内容）合并进度，新的整体接收
 function mergeProjectInto(target, srcProject) {
   if (!target.kps) target.kps = [];
+  const papersBefore = (target.papers || []).length;
+  const draftsBefore = (target.paperDrafts || []).length;
   const byId = new Map(target.kps.map(k => [k.id, k]));
   const byKey = new Map(target.kps.map(k => [kpMatchKey(k.content), k]));
   const refMap = {};   // 来源 "kpId|qId" → 目标 {kpId, qId}，收藏夹合并时按它对上题
@@ -971,22 +1215,33 @@ function mergeProjectInto(target, srcProject) {
     });
   };
   let added = 0, updated = 0;
+  const kpIdMap = {};   // 来源 kpId → 合并后目标项目里的 kpId
+  const mapKpId = id => kpIdMap[id] || id;
   (srcProject.kps || []).forEach(srcKp => {
     const origKpId = srcKp.id;
     const local = byId.get(srcKp.id) || byKey.get(kpMatchKey(srcKp.content));
     if (!local) {
-      if (!srcKp.id || byId.has(srcKp.id)) srcKp.id = uid();
-      if (!srcKp.batch) {
-        srcKp.batch = target.kps.length ? Math.max(...target.kps.map(k => k.batch || 1)) : 1;
+      const newKp = mergeClone(srcKp);
+      if (!newKp.id || byId.has(newKp.id)) newKp.id = uid();
+      if (origKpId) kpIdMap[origKpId] = newKp.id;
+      if (!newKp.batch) {
+        newKp.batch = target.kps.length ? Math.max(...target.kps.map(k => k.batch || 1)) : 1;
       }
-      target.kps.push(srcKp);
-      byId.set(srcKp.id, srcKp);
-      byKey.set(kpMatchKey(srcKp.content), srcKp);
-      mapQRefs(srcKp, origKpId || srcKp.id, srcKp);
+      target.kps.push(newKp);
+      byId.set(newKp.id, newKp);
+      byKey.set(kpMatchKey(newKp.content), newKp);
+      mapQRefs(newKp, origKpId || newKp.id, newKp);
       added++;
       return;
     }
+    if (origKpId) kpIdMap[origKpId] = local.id;
     mapQRefs(srcKp, origKpId || local.id, local);
+    // 来源题 id 映射到本机对应题 id（跨设备/跨次生成 id 不同时按题干匹配对上）
+    const srcRefKey = origKpId || local.id;
+    const mapSrcQid = qid => {
+      const hit = refMap[srcRefKey + '|' + qid];
+      return (hit && hit.qId) || qid;
+    };
     // 练习组自定义名跟着合并过来，但不覆盖本机已经改过的名字
     if (!local.name && srcKp.name) local.name = srcKp.name;
     mergeProgressItem(local, {
@@ -998,18 +1253,47 @@ function mergeProjectInto(target, srcProject) {
       masteredAt: srcKp.masteredAt || null,
       inWrongBook: !!srcKp.inWrongBook,
       wrongCycles: srcKp.wrongCycles || 0,
-      streaks: questionStreaks(srcKp)
+      streaks: remapStatsByQid(questionStreaks(srcKp), mapSrcQid),
+      drill: srcKp.drill ? { rounds: srcKp.drillRounds || 0, stats: remapStatsByQid(drillFullStats(srcKp), mapSrcQid) } : undefined
     });
+    // 模拟考历史与题目快照：把来源题/组 id 映射到本机对应 id 后按 id 去重并入
+    mergeExamHistoryRecords(local, srcKp.examHistory, srcKp.examSnaps, 20, mapSrcQid, mapKpId);
     updated++;
   });
   // 收藏夹：按夹名并入，只收能对上题的引用
+  const folderIdMap = {};
   if (typeof favMergeFromProject === 'function') favMergeFromProject(target, srcProject, refMap);
-  return { added, updated };
+  (srcProject.favoriteFolders || []).forEach(sf => {
+    if (!sf || !sf.id) return;
+    const tf = (target.favoriteFolders || []).find(f => f && f.name === sf.name);
+    if (tf) folderIdMap[sf.id] = tf.id;
+  });
+  // 后加的数据对象同样跟着合并，不再在“合并”路径静默丢失
+  target.papers = mergePapersRecordsInto(target.papers, srcProject.papers, mapKpId);
+  const srcDrafts = srcProject.paperDrafts || (srcProject.paperDraft ? [srcProject.paperDraft] : []);
+  target.paperDrafts = mergePaperDraftsInto(target.paperDrafts, srcDrafts, mapKpId);
+  if (target.paperDraft) delete target.paperDraft;
+  target.drillSessions = mergeDrillSessionsInto(target.drillSessions, srcProject.drillSessions, kpIdMap, folderIdMap);
+  return {
+    added,
+    updated,
+    papersAdded: Math.max(0, (target.papers || []).length - papersBefore),
+    draftsAdded: Math.max(0, (target.paperDrafts || []).length - draftsBefore)
+  };
+}
+
+// 合并结果提示里的补充说明：只在真有新卷子/新草稿并入时追加，避免“更新 0 条”让人误以为没合进来
+function mergeExtraSummaryText(res) {
+  if (!res) return '';
+  const parts = [];
+  if (res.papersAdded > 0) parts.push('新卷子 ' + res.papersAdded + ' 份');
+  if (res.draftsAdded > 0) parts.push('新草稿 ' + res.draftsAdded + ' 份');
+  return parts.length ? '；另并入' + parts.join('、') : '';
 }
 
 // 整份备份合并：项目先认 id，再认名字；都对不上就作为新项目
 function mergeAllProjects(projectList) {
-  let addedProjects = 0, mergedProjects = 0, addedKPs = 0, updatedKPs = 0;
+  let addedProjects = 0, mergedProjects = 0, addedKPs = 0, updatedKPs = 0, papersAdded = 0, draftsAdded = 0;
   (projectList || []).forEach(src => {
     let local = data.projects.find(p => p.id === src.id)
              || data.projects.find(p => p.name === src.name);
@@ -1029,8 +1313,10 @@ function mergeAllProjects(projectList) {
     mergedProjects++;
     addedKPs += r.added;
     updatedKPs += r.updated;
+    papersAdded += r.papersAdded || 0;
+    draftsAdded += r.draftsAdded || 0;
   });
-  return { addedProjects, mergedProjects, addedKPs, updatedKPs };
+  return { addedProjects, mergedProjects, addedKPs, updatedKPs, papersAdded, draftsAdded };
 }
 
 // 应用一张进度卡：只改已有知识点的进度，不新增题目
@@ -1076,7 +1362,7 @@ function importData(event) {
           return;
         }
         data.currentKP = null; data.currentQuestion = null;
-        renderBank(); renderStudy(); updateTopBar();
+        renderBank(); renderStudy(); renderDrillList(); updateTopBar();
         toast('进度已合并：' + res.matched + ' 条更新' + (res.missing ? '，' + res.missing + ' 条本机没有（跳过）' : ''), 'success');
         return;
       }
@@ -1088,7 +1374,7 @@ function importData(event) {
         const kpCount = (p.kps || []).length;
         const choice = confirm(
           '检测到题库：' + pName + '（' + kpCount + ' 个知识点）\n\n' +
-          '"确定" = 合并到当前项目 "' + proj().name + '"（推荐，两边进度逐条取优）\n' +
+          '"确定" = 合并到当前项目 "' + proj().name + '"（推荐：进度逐条取优，模考记录、已交卷卷子、草稿与练习存档一并合并）\n' +
           '"取消" = 作为独立的新项目添加'
         );
         if (!choice) {
@@ -1105,7 +1391,7 @@ function importData(event) {
           if (loadImagesFrom(imported.images, false)) saveImageBank();
           data.currentKP = null; data.currentQuestion = null;
           saveData(data);
-          renderBank(); renderStudy(); updateTopBar();
+          renderBank(); renderStudy(); renderDrillList(); updateTopBar();
           toast('"' + finalName + '" 已添加为新项目', 'success');
           return;
         }
@@ -1115,21 +1401,21 @@ function importData(event) {
         if (loadImagesFrom(imported.images, false)) saveImageBank();
         data.currentKP = null; data.currentQuestion = null;
         saveData(data);
-        renderBank(); renderStudy(); updateTopBar();
-        toast('已合并：新增 ' + mergeRes.added + ' 条，更新 ' + mergeRes.updated + ' 条进度', 'success');
+        renderBank(); renderStudy(); renderDrillList(); updateTopBar();
+        toast('已合并：新增 ' + mergeRes.added + ' 条，更新 ' + mergeRes.updated + ' 条进度' + mergeExtraSummaryText(mergeRes), 'success');
         return;
       }
 
       // ── Full backup (multi-project or explicit full_backup type) ──
       if (imported.projects && (imported.type === 'full_backup' || imported.projects.length > 1)) {
-        const doMerge = confirm('检测到 ' + imported.projects.length + ' 个项目的完整备份。\n\n"确定" = 合并（推荐，保留本机进度，逐条取优）\n"取消" = 其他处理方式');
+        const doMerge = confirm('检测到 ' + imported.projects.length + ' 个项目的完整备份。\n\n"确定" = 合并（推荐：进度逐条取优，模考历史、已交卷卷子、草稿与练习存档一并合并）\n"取消" = 其他处理方式');
         if (doMerge) {
           const r = mergeAllProjects(imported.projects);
           if (loadImagesFrom(imported.images, false)) saveImageBank();
           data.currentKP = null; data.currentQuestion = null;
           saveData(data);
-          renderBank(); renderStudy(); updateTopBar();
-          toast('已合并：更新 ' + r.updatedKPs + ' 条进度，新增 ' + r.addedKPs + ' 条知识点', 'success');
+          renderBank(); renderStudy(); renderDrillList(); updateTopBar();
+          toast('已合并：更新 ' + r.updatedKPs + ' 条进度，新增 ' + r.addedKPs + ' 条知识点' + mergeExtraSummaryText(r), 'success');
           return;
         }
         if (confirm('是否改为「覆盖恢复」？\n\n"确定" = 用备份替换本机全部数据（会丢弃本机现有进度；旧版备份不含图片时保留本机图片库）\n"取消" = 不导入')) {
@@ -1141,7 +1427,7 @@ function importData(event) {
           }
           data.currentKP = null; data.currentQuestion = null;
           saveData(data);
-          renderBank(); renderStudy(); updateTopBar();
+          renderBank(); renderStudy(); renderDrillList(); updateTopBar();
           toast(imported.projects.length + ' 个项目已恢复', 'success');
           return;
         }
@@ -1167,7 +1453,7 @@ function importData(event) {
       proj().coolingPool = [];
       if (loadImagesFrom(imported.images, false)) saveImageBank();
       saveData(data);
-      renderBank(); renderStudy(); updateTopBar();
+      renderBank(); renderStudy(); renderDrillList(); updateTopBar();
       toast('已导入 ' + importKPs.length + ' 个知识点', 'success');
     } catch (e) {
       toast('导入失败：' + e.message, 'error');
@@ -1179,12 +1465,12 @@ function importData(event) {
 
 function clearAll() {
   const p = proj();
-  if (!confirm('确定要清空项目"' + p.name + '"的所有题库数据吗？此操作不可恢复！')) return;
-  const removedImgs = projectImageIds(p);
+  if (!confirm('确定要清空项目"' + p.name + '"的全部数据吗？\n\n会清空题库、收藏夹、练习存档（接着练进度）、模考与练习记录、已交卷记录和未交卷草稿，此操作不可恢复！')) return;
+  const removedImgs = projectRetainedImageIds(p);
   const stillUsed = new Set();
   data.projects.forEach(other => {
     if (other.id === p.id) return;
-    projectImageIds(other).forEach(imgId => stillUsed.add(imgId));
+    projectRetainedImageIds(other).forEach(imgId => stillUsed.add(imgId));
   });
   let cleaned = 0;
   removedImgs.forEach(imgId => {
@@ -1192,15 +1478,39 @@ function clearAll() {
     if (imageBank[imgId]) { delete imageBank[imgId]; cleaned++; }
   });
   if (cleaned) saveImageBank();
+  // 先停掉进行中的计时/自动保存，避免清空后定时器又把旧状态写回来
+  if (typeof examState !== 'undefined' && examState) {
+    if (examState.timer) clearInterval(examState.timer);
+    examState = null;
+  }
+  if (typeof paperDraftTimer !== 'undefined' && paperDraftTimer) {
+    clearTimeout(paperDraftTimer);
+    paperDraftTimer = null;
+  }
+  if (typeof drillState !== 'undefined' && drillState) drillState = null;
   p.kps = [];
   if (typeof favFolders === 'function') p.favoriteFolders = [];
+  p.papers = [];
+  p.paperDrafts = [];
+  if (p.paperDraft) delete p.paperDraft;
+  p.drillSessions = {};
   p.coolingPool = [];
   p.lastKilled = null;
   p._celebrated = false;
   p.activeBatch = 1;
   p.stats = { today: todayKey(), count: 0, correct: 0, attempts: 0 };
+  data.currentKP = null;
+  data.currentQuestion = null;
   saveData(data);
-  renderBank(); renderStudy(); updateTopBar();
+  ['examCard', 'examResult', 'drillCard', 'drillDone'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  });
+  const listCard = document.getElementById('drillListCard');
+  if (listCard) listCard.style.display = '';
+  const histOv = document.getElementById('drillHistOverlay');
+  if (histOv) histOv.remove();
+  renderBank(); renderStudy(); renderDrillList(); updateTopBar();
   toast('项目"' + p.name + '"的数据已清空', 'info');
 }
 

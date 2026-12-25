@@ -716,6 +716,7 @@ function renderPaperPanel() {
         <div class="paper-sec-head"><span>时长</span></div>
         <div class="paper-inline">
           <input type="number" id="paperLimit" min="0" max="300" value="0" style="width:88px;"> 分钟，0 或留空 = 不限时
+          <div style="font-size:.76rem;color:var(--text-muted);margin-top:4px;width:100%;">限时内做完主动交卷；到点未交会自动交卷；中途切页或切到后台会暂停计时。</div>
         </div>
       </div>
 
@@ -785,7 +786,14 @@ function paperGenerate() {
 
 function startPaper(items, cfg, opts) {
   if (!items || !items.length) { toast('没有抽到题', 'error'); return; }
-  if (typeof examIsActive === 'function' && examIsActive() && !confirm('当前有一场考试还没交卷，开始新卷会放弃它。是否继续？')) return;
+  if (typeof examIsActive === 'function' && examIsActive()) {
+    const inPaper = typeof examActiveHasPaper === 'function' && examActiveHasPaper();
+    const msg = inPaper
+      ? '当前随机卷还没交卷。开始新卷会先暂存本卷草稿并结束当前作答，是否继续？'
+      : '当前模拟考试还没交卷。开始新卷会退出本次考试，作答不会保留，是否继续？';
+    if (!confirm(msg)) return;
+  }
+  if (typeof examStashActivePaper === 'function') examStashActivePaper();
   if (drillState && drillHasProgress(drillState)) drillSaveProgress();
   drillState = null;
   if (examState && examState.timer) clearInterval(examState.timer);
@@ -811,7 +819,8 @@ function startPaper(items, cfg, opts) {
   const snaps = Object.assign({}, o.snaps || {});
   items.forEach(x => {
     if (x.q && x.q.id && !snaps[x.q.id]) {
-      const snap = reviewQuestionSnapshot(x.q);
+      const xkp = (proj().kps || []).find(k => k && k.id === x.kpId) || null;
+      const snap = reviewQuestionSnapshot(x.q, xkp);
       if (snap) snaps[x.q.id] = snap;
     }
   });
@@ -964,7 +973,17 @@ function paperResumeDraft(draftId) {
   const di = draftId ? drafts.findIndex(x => x.id === draftId) : 0;
   if (draftId && di < 0) { renderPaperHist(); return; }
   const at = di >= 0 ? di : 0;
-  const d = drafts[at];
+  const draftIdToOpen = drafts[at].id;
+  if (typeof examIsActive === 'function' && examIsActive()) {
+    const samePaper = !!(examState.paper && examState.paper.id === draftIdToOpen);
+    if (!examState.paper) {
+      if (!confirm('当前模拟考试还没交卷。继续这份草稿会退出本次考试，未交卷的作答不会保留。是否继续？')) return;
+    } else {
+      // 正在答的随机卷（无论是这一份还是另一份）先把最新作答写进草稿
+      if (typeof examStashActivePaper === 'function') examStashActivePaper();
+    }
+  }
+  const d = drafts.find(x => x && x.id === draftIdToOpen);
   if (!d) { renderPaperHist(); return; }
   const cfg = d.cfg || {};
   const list = [];
@@ -1002,7 +1021,8 @@ function paperResumeDraft(draftId) {
   const snaps = Object.assign({}, d.snaps || {});
   list.forEach(x => {
     if (x.q && x.q.id && !snaps[x.q.id]) {
-      const snap = reviewQuestionSnapshot(x.q);
+      const xkp = (proj().kps || []).find(k => k && k.id === x.kpId) || null;
+      const snap = reviewQuestionSnapshot(x.q, xkp);
       if (snap) snaps[x.q.id] = snap;
     }
   });
@@ -1516,10 +1536,11 @@ function paperPrintWindow(answers) {
   const st = examState;
   if (!st || !st.list || !st.list.length) { toast('没有可打印的卷子', 'error'); return; }
   const kp0 = examKp();
+  const kpMain = (st.kpId ? (proj().kps || []).find(k => k && k.id === st.kpId) : null) || kp0;
   const items = st.list.map(x => ({ q: x.q, view: x.view || null, kpId: x.kpId || (kp0 && kp0.id) || '' }));
   const title = st.paper
     ? (st.paper.title || (st.paper.cfg && st.paper.cfg.title) || '随机组卷')
-    : ((proj().name || '随机组卷') + ' · 模拟考试');
+    : (kpDisplayTitle(kpMain, '练习组') + ' · 模拟考试');
   const html = paperPrintHtml(items, { title: title, kps: proj().kps || [], bank: imageBank, answers: !!answers });
   const w = window.open('', '_paper_print');
   if (!w) { toast('打印窗口被浏览器拦截了，请允许弹出窗口后重试', 'error'); return; }

@@ -4,7 +4,7 @@
 <!-- Top Bar -->
 <div class="topbar">
   <div class="topbar-left">
-    <span class="topbar-logo">🧠 刷题助手</span>
+    <span class="topbar-logo">🧠 AI 智记</span>
     <select id="projectSelect" class="project-select" onchange="switchProject(this.value)" title="切换项目"></select>
   </div>
   <div class="topbar-center">
@@ -43,7 +43,7 @@
   <div class="mode-subtabs" id="wrongbookSubtabs" style="display:none;">
     <button class="mode-subtab active" data-sub="active" onclick="setWrongbookSub('active')">待攻克</button>
     <button class="mode-subtab" data-sub="mastered" onclick="setWrongbookSub('mastered')">已攻克</button>
-    <button class="mode-subtab" style="margin-left:8px;font-weight:400;opacity:.7;" onclick="printWrongbook()">🖨 打印错题本</button>
+    <button class="mode-subtab" style="margin-left:8px;font-weight:400;opacity:.7;" onclick="printWrongbook()" title="打印错题本内知识点的题目（附参考答案与解析，带图题会带上图片）">🖨 打印错题本</button>
   </div>
   <!-- Understand-only list -->
   <div class="card" id="understandList" style="display:none;margin-bottom:16px;">
@@ -75,11 +75,11 @@
       <div class="qp-understand-wrap" id="qpUnderstandWrap" style="display:none;">
         <div class="qp-icon-wrap">
           <button class="qp-understand-btn" id="qpUnderstandBtn" onclick="toggleUnderstandOnly()">!</button>
-          <span class="qp-icon-tip" id="qpUnderstandTip">标记为了解型</span>
+          <span class="qp-icon-tip" id="qpUnderstandTip">跳过简答（选择题上为跳过本知识点简答）</span>
         </div>
         <div class="qp-icon-wrap">
           <button class="qp-star-btn" id="qpStarBtn" onclick="toggleWrongBook()">☆</button>
-          <span class="qp-icon-tip" id="qpStarTip">加入错题本</span>
+          <span class="qp-icon-tip" id="qpStarTip">本知识点加入错题本</span>
         </div>
       </div>
     </div>
@@ -271,23 +271,26 @@
       <summary style="font-size:.82rem;cursor:pointer;color:var(--text-secondary);">支持的 JSON 格式（点开看）</summary>
       <div style="font-size:.8rem;color:var(--text-muted);line-height:1.7;margin-top:6px;">
         顶层是题目数组，或带 <code>questions</code> / <code>items</code> / <code>data</code> 字段。每道题：<br>
-        <code>no</code> 题号 · <code>type</code> 题型 · <code>score</code> 分值 · <code>body</code> 题干（字符串数组，图片写成 <code>{"img": 1}</code>）· <code>options</code> 选项 · <code>subquestions</code> 共用选项题的小题 · <code>answer</code> 答案 · <code>analysis</code> 解析 · <code>knowledge</code> 知识点及出处（相同字符串归为一个知识点，建议同一考点配齐单选 / 填空 / 简答）<br>
-        认得的题型：单选、多选、填空、共用选项、简答、名词解释、案例分析、组合题、资料题、计算题、完型填空（含每空带一组选项的题组式完型填空）。
+        <code>no</code> 题号 · <code>type</code> 题型 · <code>score</code> 分值 · <code>body</code> 题干（字符串数组；带图题的图写成 <code>{"img": "data:image/jpeg;base64,..."}</code> 内嵌在题干里）· <code>options</code> 选项 · <code>subquestions</code> 共用选项题的小题 · <code>answer</code> 答案 · <code>analysis</code> 解析 · <code>knowledge</code> 知识点及出处（相同字符串归为一个知识点，建议同一考点配齐单选 / 填空 / 简答）<br>
+        认得的题型：单选、多选、填空、共用选项、简答、名词解释、案例分析、组合题、资料题、计算题、完型填空（含每空带一组选项的题组式完型填空）。<br>
+        带图题说明：推荐让 AI Agent 直接把图片以 <code>{"img": "data:image/jpeg;base64,..."}</code> 内嵌进 JSON，交付<b>一个</b> <code>.json</code> 文件。选好 JSON 直接导入即可，程序会自动把内嵌图压缩到最长边 900px；若图片数据损坏或还是未配图占位，会在预览里点名具体题号并拦住本次导入，不会生成缺图残题。
+        <details style="margin-top:8px;">
+          <summary style="font-size:.8rem;cursor:pointer;color:var(--text-muted);">旧版兼容：JSON 里写的是 {"img": 1} 数字占位（图片没内嵌在 JSON 里）——点开手动配图</summary>
+          <div style="margin-top:6px;font-size:.8rem;color:var(--text-secondary);">
+            只有以前生成的、图片在外部的旧题库才需要这一步。图片命名支持 <code>imgN</code>（如 <code>img1.png</code>）或 <code>JSON文件名_imgN</code>（如 <code>第1章_img1.png</code>），与题干里的 <code>{"img": N}</code> 配对；同名前缀可避免多份文件互相串图。新出题请直接让 AI 输出内嵌图 JSON，不用这一步。<br>
+            <label class="btn btn-sm btn-ghost" style="cursor:pointer;margin-top:8px;">选择旧版配图（可多选）<input type="file" id="jsonImgInput" accept="image/*" multiple style="display:none;" onchange="jsonImagesChosen(event)"></label>
+          </div>
+        </details>
       </div>
     </details>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
-      <label class="btn btn-sm" style="cursor:pointer;">
+      <label class="btn btn-sm" style="cursor:pointer;" title="选择 AI Agent 生成的题库 .json 文件（可多选）；带图题的图片已内嵌在 JSON 里，直接导入即可">
         选择 JSON（可多选）
         <input type="file" id="jsonFileInput" accept=".json,application/json" multiple style="display:none;" onchange="jsonFilesChosen(event)">
       </label>
-      <label class="btn btn-sm btn-ghost" style="cursor:pointer;">
-        选图片（可选，可多选）
-        <input type="file" id="jsonImgInput" accept="image/*" multiple style="display:none;" onchange="jsonImagesChosen(event)">
-      </label>
-      <button class="btn btn-sm btn-ghost" onclick="copyAgentPrompt()" title="复制一段出题提示词，连同讲义/作业发给豆包、Codex 等 AI Agent，让它按标准格式出题，不用填 API Key">📋 复制 AI 出题提示词</button>
-      <span style="font-size:.78rem;color:var(--text-muted);">图片按文件名 <code>imgN</code> 对上题干里的 <code>{"img": N}</code></span>
+      <button class="btn btn-sm btn-ghost" onclick="copyAgentPrompt()" title="复制一段出题提示词（含内嵌图片要求），连同讲义/作业发给豆包、Codex 等 AI Agent，让它直接产出带图也自带的单个 JSON">📋 复制 AI 出题提示词</button>
     </div>
-    <div style="font-size:.78rem;color:var(--text-muted);margin-bottom:8px;">没有 API Key？点「📋 复制 AI 出题提示词」，连同资料（课堂录音/转写稿、划记 PDF、讲义、作业）发给任意 AI Agent；也可以直接把仓库链接丢给它，它会读里面的 SKILL.md / AGENTS.md。Agent 会先列带出处的考点清单，你删改确认后再出 JSON。拿到 JSON 后回来导入。</div>
+    <div style="font-size:.78rem;color:var(--text-muted);margin-bottom:8px;">没有 API Key？点「📋 复制 AI 出题提示词」，连同资料（课堂录音/转写稿、划记 PDF、讲义、作业）发给任意 AI Agent。带图题让 Agent 直接把图片内嵌进 JSON，拿到一个 <code>.json</code> 文件回来选上就导入；若文件里图片缺失会点名具体题号并拦住导入。</div>
     <div id="jsonStatus" style="margin-bottom:8px;font-size:.82rem;color:var(--text-secondary);"></div>
     <div id="jsonPreview"></div>
   </div>
@@ -318,9 +321,9 @@
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
       <h3 id="kpListTitle">知识点列表</h3>
       <div style="display:flex;gap:8px;">
-        <button class="btn btn-sm btn-ghost" onclick="exportCurrentProject()">导出本项目</button>
-        <button class="btn btn-sm btn-ghost" onclick="exportData()">导出全部</button>
-        <button class="btn btn-sm btn-danger" onclick="clearAll()">清空本项目</button>
+        <button class="btn btn-sm btn-ghost" onclick="exportCurrentProject()" title="把当前项目导出为 JSON，含题目、图片、进度与卷子/草稿记录">导出本项目</button>
+        <button class="btn btn-sm btn-ghost" onclick="exportData()" title="把全部项目连同图片库导出为完整备份 JSON">导出全部</button>
+        <button class="btn btn-sm btn-danger" onclick="clearAll()" title="清空当前项目的题库、收藏夹、练习与模考记录、已交卷记录、草稿和练习存档（会先确认）">清空本项目</button>
       </div>
     </div>
     <div class="kp-list" id="kpList">
@@ -449,12 +452,12 @@
   <div class="card">
     <h3 style="margin-bottom:16px;">数据管理</h3>
     <div class="btn-row">
-      <button class="btn btn-primary" onclick="exportCurrentProject()">导出当前项目 (JSON)</button>
-      <button class="btn btn-ghost" onclick="exportData()">导出全部项目 (JSON)</button>
-      <button class="btn btn-ghost" onclick="document.getElementById('importFileInput').click()">导入题库 (JSON)</button>
-      <button class="btn btn-ghost" onclick="exportProgressCard(false)">导出进度卡（仅进度）</button>
+      <button class="btn btn-primary" onclick="exportCurrentProject()" title="把当前项目导出为 JSON，含题目、图片、进度与卷子/草稿记录">导出当前项目 (JSON)</button>
+      <button class="btn btn-ghost" onclick="exportData()" title="把全部项目连同图片库导出为完整备份 JSON">导出全部项目 (JSON)</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('importFileInput').click()" title="导入 AI 题库、项目备份或进度卡 JSON；合并时同名知识点逐条取优">导入题库 (JSON)</button>
+      <button class="btn btn-ghost" onclick="exportProgressCard(false)" title="只导出各知识点的刷题进度（不含题目），用于电脑/平板之间合并同步进度">导出进度卡（仅进度）</button>
       <input type="file" id="importFileInput" accept=".json" style="display:none;" onchange="importData(event)">
-      <button class="btn btn-danger" onclick="clearAll()">清空当前项目数据</button>
+      <button class="btn btn-danger" onclick="clearAll()" title="清空当前项目的题库、收藏夹、练习与模考记录、已交卷记录、草稿和练习存档（会先确认）">清空当前项目数据</button>
     </div>
   </div>
 </div>

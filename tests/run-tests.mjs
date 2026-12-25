@@ -249,6 +249,29 @@ const src = [
   fn('03-store.js', 'ensureToday'),
   fn('03-store.js', 'snapshotForSave'),
   fn('15-boot.js', 'normalizeKpDrill'),
+  fn('10-import-export.js', 'drillFullStats'),
+  fn('01-utility.js', 'snapshotImageIds'),
+  fn('01-utility.js', 'snapsMapImageIds'),
+  fn('01-utility.js', 'projectRetainedImageIds'),
+  fn('01-utility.js', 'retainedImageIdsExcludingKp'),
+  fn('16-exam.js', 'examPauseTimer'),
+  fn('16-exam.js', 'examResumeTimer'),
+  fn('16-exam.js', 'examRowKpOf'),
+  fn('10-import-export.js', 'mergeClone'),
+  fn('10-import-export.js', 'collectProjectImages'),
+  fn('10-import-export.js', 'mergeExtraSummaryText'),
+  fn('10-import-export.js', 'remapStatsByQid'),
+  fn('10-import-export.js', 'mergeExamHistoryRecords'),
+  fn('10-import-export.js', 'mergePapersRecordsInto'),
+  fn('10-import-export.js', 'mergePaperDraftsInto'),
+  fn('10-import-export.js', 'mergeDrillSessionsInto'),
+  fn('08-study.js', 'printWrongbookAnswerText'),
+  fn('08-study.js', 'printWrongbookQuestionLines'),
+  fn('16-exam.js', 'questionImagesHtml'),
+  fn('16-exam.js', 'jsonMissingImageRows'),
+  fn('16-exam.js', 'escapeJsonBrief'),
+  fn('16-exam.js', 'resolveExamQaQuestion'),
+  fn('08-study.js', 'understandBtnState'),
 ].join('\n');
 
 const ctx = vm.createContext({ console, Date, Math, String, Array, Set, Object, Map, JSON, settings: {}, imageBank: {} });
@@ -290,7 +313,13 @@ const {
   paperPrintHtml, paperAttemptsOf, paperDraftsOf, paperRemoveDraft, paperDraftTimeText, paperDraftFromState, examFmtTime, examElapsedMs,
   escapeHtml, jsStr, stripQuestionTypePrefix, safeImageDataUrl, kpImageIds, projectImageIds, normalizeCurrentLevel, previousLevelOf, failReviewDue, questionTypeLabel, todayKey, ensureToday, snapshotForSave,
   loadImagesFrom, hasBackupImageMap,
-  normalizeKpDrill, topBarProgressModel
+  normalizeKpDrill, topBarProgressModel,
+  snapshotImageIds, projectRetainedImageIds, retainedImageIdsExcludingKp,
+  examPauseTimer, examResumeTimer, examRowKpOf,
+  mergeExamHistoryRecords, mergePapersRecordsInto, mergePaperDraftsInto, mergeDrillSessionsInto,
+  printWrongbookAnswerText, printWrongbookQuestionLines, drillFullStats, remapStatsByQid,
+  collectProjectImages, mergeExtraSummaryText,
+  questionImagesHtml, jsonMissingImageRows, resolveExamQaQuestion, understandBtnState
 } = ctx;
 
 let passed = 0;
@@ -2014,7 +2043,7 @@ test('准入刷题：成卷题库（部分题没出处、挂多个知识点、�
   assert.equal(chk.reasons.some(r => r.includes('没有知识点出处')), true);
   assert.equal(chk.reasons.some(r => r.includes('多个知识点')), true);
   assert.equal(chk.reasons.some(r => r.includes('带小问')), true);
-  assert.equal(chk.reasons.some(r => r.includes('带图')), true);
+  assert.equal(chk.reasons.some(r => r.includes('带图')), false); // 带图本身不再拒绝进刷题（其余条件不合格才拒）
 });
 
 test('准入刷题：知识点多半是单题组（只有一种题型）时不放行；认不出的题也计入不合格', () => {
@@ -3121,6 +3150,328 @@ test('所有用户可触发的删除/清空/重置操作都带 confirm 守卫', 
   guarded.forEach(([file, name]) => {
     assert.ok(fn(file, name).includes('confirm('), `${name} 缺少二次确认`);
   });
+});
+
+console.log('\n[31] 计时暂停与全局合并纯函数');
+
+test('计时暂停累计用时、暂停期不计时、恢复后接着走且不重复计时', () => {
+  const st = { startedAt: 1000, elapsedMs: 500, submitted: false };
+  examPauseTimer(st, 4000);
+  assert.equal(st.elapsedMs, 3500);
+  assert.equal(st.startedAt, 0);
+  assert.equal(examElapsedMs(st, 99000), 3500);
+  examResumeTimer(st, 12000);
+  examResumeTimer(st, 20000); // 已在走时不重置 startedAt
+  assert.equal(st.startedAt, 12000);
+  assert.equal(examElapsedMs(st, 14500), 6000);
+  const done = { startedAt: 1000, elapsedMs: 100, submitted: true };
+  examPauseTimer(done, 5000);
+  assert.equal(done.startedAt, 1000); // 已交卷不动
+});
+
+test('进度合并含练习组部分对状态并兼容旧三位统计', () => {
+  const mk = stats => ({
+    questions: { choice: [{ id: 'q1', tries: 1, correct: 0 }], fill_blank: [], short_answer: [] },
+    drill: true,
+    _s: stats
+  });
+  const a = mk();
+  assert.equal(JSON.stringify(drillFullStats({ questions: { choice: [{ id: 'x', tries: 3, correct: 1, lastWrong: true, lastPartial: true, partial: 2 }] } })), JSON.stringify({ x: [3, 1, 1, 1, 2] }));
+  mergeProgressItem(a, { level: 'choice', drill: { rounds: 2, stats: { q1: [3, 1, 1, 1, 2] } } });
+  assert.equal(a.questions.choice[0].tries, 3);
+  assert.equal(a.questions.choice[0].correct, 1);
+  assert.equal(a.questions.choice[0].lastWrong, true);
+  assert.equal(a.questions.choice[0].lastPartial, true);
+  assert.equal(a.questions.choice[0].partial, 2);
+  mergeProgressItem(a, { level: 'choice', drill: { rounds: 1, stats: { q1: [2, 1, 0] } } });
+  assert.equal(a.questions.choice[0].tries, 3);
+  assert.equal(a.questions.choice[0].partial, 2); // 旧三位格式不清空新字段
+});
+
+test('模考历史按 id 合并去重、保留自评完整方并按上限清理旧快照', () => {
+  const kp = {
+    examHistory: [{ id: 'h1', at: 100, selfPending: 2, rows: [{ qid: 'q1' }] }, { id: 'h3', at: 300, selfPending: 0, rows: [{ qid: 'q3' }] }],
+    examSnaps: { q1: { id: 'q1' }, q3: { id: 'q3' }, oldQ: { id: 'oldQ' } }
+  };
+  const added = mergeExamHistoryRecords(kp, [
+    { id: 'h1', at: 100, selfPending: 0, rows: [{ qid: 'q1' }] },
+    { id: 'h2', at: 200, selfPending: 0, rows: [{ qid: 'q2' }] }
+  ], { q2: { id: 'q2' }, orphan: { id: 'orphan' } }, 3);
+  assert.equal(added, 1);
+  assert.deepEqual(Array.from(kp.examHistory, h => h.id), ['h1', 'h2', 'h3']);
+  assert.equal(kp.examHistory[0].selfPending, 0); // 来源自评已完成，替换本机待自评
+  assert.ok(kp.examSnaps.q1 && kp.examSnaps.q2 && kp.examSnaps.q3);
+  assert.equal(kp.examSnaps.oldQ, undefined);
+  assert.equal(kp.examSnaps.orphan, undefined); // 没有对应历史记录的快照不并入
+  mergeExamHistoryRecords(kp, [{ id: 'h4', at: 400, rows: [{ qid: 'q4' }] }], { q4: { id: 'q4' } }, 3);
+  assert.deepEqual(Array.from(kp.examHistory, h => h.id), ['h2', 'h3', 'h4']);
+  assert.equal(kp.examSnaps.q1, undefined); // 截掉的 h1 快照同步清理
+});
+
+test('单项目导出图片包含快照图；合并结果补充说明只报非零新增项', () => {
+  const prevImg = ctx.imageBank.imgKeepSnap;
+  ctx.imageBank.imgKeepSnap = { id: 'imgKeepSnap', dataUrl: 'data:image/png;base64,AAAA' };
+  try {
+    const p = {
+      kps: [{ id: 'k1', questions: { choice: [] }, images: [] }],
+      papers: [{ id: 'p1', snaps: { sq: { images: [{ id: 'imgKeepSnap' }] } } }]
+    };
+    const imgs = collectProjectImages(p);
+    assert.ok(imgs.imgKeepSnap, '导出当前项目应带上历史/卷子快照引用的图片');
+  } finally {
+    if (prevImg) ctx.imageBank.imgKeepSnap = prevImg; else delete ctx.imageBank.imgKeepSnap;
+  }
+  assert.equal(mergeExtraSummaryText({ papersAdded: 2, draftsAdded: 1 }), '；另并入新卷子 2 份、新草稿 1 份');
+  assert.equal(mergeExtraSummaryText({ papersAdded: 1, draftsAdded: 0 }), '；另并入新卷子 1 份');
+  assert.equal(mergeExtraSummaryText({ papersAdded: 0, draftsAdded: 0 }), '');
+});
+
+test('跨设备不同题 id 合并：统计键、历史行 qid/kpId 与快照键同步映射到本机 id', () => {
+  const remapped = remapStatsByQid({ srcQ1: [7, 4, 0, 1, 2], localQ2: [3, 3, 0, 0, 0] }, id => (id === 'srcQ1' ? 'q1_1' : id));
+  assert.equal(JSON.stringify(Object.keys(remapped).sort()), JSON.stringify(['localQ2', 'q1_1']));
+  assert.deepEqual(Array.from(remapped.q1_1), [7, 4, 0, 1, 2]);
+
+  const kp = {
+    examHistory: [{ id: 'hLocal', at: 100, selfPending: 0, rows: [{ qid: 'qLocal', kpId: 'localKp' }] }],
+    examSnaps: { qLocal: { id: 'qLocal' } }
+  };
+  mergeExamHistoryRecords(kp, [
+    { id: 'hSrc', at: 200, selfPending: 0, rows: [{ qid: 'srcQ1', kpId: 'srcKp' }] }
+  ], { srcQ1: { id: 'srcQ1' } }, 20, id => (id === 'srcQ1' ? 'q1_1' : id), id => (id === 'srcKp' ? 'kp1' : id));
+  // 本机原有行不被来源映射改动
+  assert.equal(kp.examHistory[0].rows[0].qid, 'qLocal');
+  assert.equal(kp.examHistory[0].rows[0].kpId, 'localKp');
+  // 来源行的 qid/kpId 映射为目标 id，快照键同步映射
+  assert.equal(kp.examHistory[1].rows[0].qid, 'q1_1');
+  assert.equal(kp.examHistory[1].rows[0].kpId, 'kp1');
+  assert.ok(kp.examSnaps.q1_1);
+  assert.equal(kp.examSnaps.srcQ1, undefined);
+  assert.ok(kp.examSnaps.qLocal);
+});
+
+test('已交卷随机卷记录合并：attempt 去重降序、映射新 kpId、不污染来源对象', () => {
+  const dst = [{
+    id: 'p1', title: '本机命名', at: 100, score: 5, full: 10, selfPending: 0, snaps: { q1: { id: 'q1' } },
+    cfg: { title: '本机命名' }, items: [{ qid: 'q1', kpId: 'kpA' }],
+    attempts: [{ id: 'at1', at: 100, score: 5, full: 10, selfPending: 0, items: [{ qid: 'q1', kpId: 'kpA' }], rows: [{ qid: 'q1', kpId: 'kpA' }] }]
+  }];
+  const src = [
+    {
+      id: 'p1', title: '来源命名', at: 300, score: 9, full: 10, selfPending: 0, snaps: { q1: { id: 'q1', v: 2 }, q2: { id: 'q2' } },
+      items: [{ qid: 'q1', kpId: 'kpOld' }],
+      attempts: [
+        { id: 'at2', at: 300, score: 9, full: 10, selfPending: 0, items: [{ qid: 'q1', kpId: 'kpOld' }], rows: [{ qid: 'q1', kpId: 'kpOld' }] },
+        { id: 'at1', at: 100, score: 8, full: 10, selfPending: 1, items: [], rows: [] }
+      ]
+    },
+    { id: 'p2', title: '另一张卷', at: 200, attempts: [{ id: 'atx', at: 200, items: [{ qid: 'q9', kpId: 'kpOld' }], rows: [] }], items: [{ qid: 'q9', kpId: 'kpOld' }] }
+  ];
+  const out = mergePapersRecordsInto(dst, src, id => ({ kpOld: 'kpNew' })[id] || id);
+  assert.deepEqual(Array.from(out, r => r.id), ['p1', 'p2']); // 按最新作答时间降序
+  assert.equal(out[0].title, '本机命名'); // 不覆盖本机命名
+  assert.equal(out[0].attempts.length, 2); // at1 去重
+  assert.deepEqual(Array.from(out[0].attempts, a => a.id), ['at2', 'at1']);
+  assert.equal(out[0].score, 9);
+  assert.equal(out[0].at, 300);
+  assert.equal(out[0].items[0].kpId, 'kpNew');
+  assert.equal(out[0].attempts[0].rows[0].kpId, 'kpNew');
+  assert.ok(out[0].snaps.q2);
+  out[0].snaps.q2.id = 'changed';
+  assert.equal(src[0].snaps.q2.id, 'q2'); // 深拷贝，不改来源
+});
+
+test('未交卷草稿与练习存档合并：冲突取新、映射组与收藏夹 id', () => {
+  const drafts = mergePaperDraftsInto(
+    [{ id: 'd1', updatedAt: 100, items: [{ qid: 'q1', kpId: 'k1' }] }],
+    [
+      { id: 'd1', updatedAt: 50, items: [] },
+      { id: 'd2', updatedAt: 200, items: [{ qid: 'q2', kpId: 'kOld' }] }
+    ],
+    id => ({ kOld: 'kNew' })[id] || id
+  );
+  assert.deepEqual(Array.from(drafts, d => d.id), ['d2', 'd1']);
+  assert.equal(drafts[0].items[0].kpId, 'kNew');
+  assert.equal(drafts[1].items.length, 1);
+
+  const sess = mergeDrillSessionsInto(
+    { 'newK1|seq': { savedAt: 500, kpId: 'newK1' } },
+    {
+      'kOld1|seq': { savedAt: 100, kpId: 'kOld1', ids: [{ id: 'q1', kpId: 'kOld1' }] },
+      'kOld1|random': { savedAt: 200, kpId: 'kOld1', ids: [{ id: 'q1', kpId: 'kOld1' }] },
+      'fav:fOld|seq': { savedAt: 300, folderId: 'fOld', ids: [] },
+      'fav:fGone|seq': { savedAt: 300, folderId: 'fGone', ids: [] }
+    },
+    { kOld1: 'newK1' },
+    { fOld: 'fNew' }
+  );
+  assert.deepEqual(Object.keys(sess).sort(), ['fav:fNew|seq', 'newK1|random', 'newK1|seq']);
+  assert.equal(sess['newK1|seq'].savedAt, 500); // 本机更新的存档不被旧的覆盖
+  assert.equal(sess['newK1|random'].ids[0].kpId, 'newK1');
+  assert.equal(sess['fav:fNew|seq'].folderId, 'fNew');
+});
+
+test('快照带组级图与图片保留统计：删组后历史快照引用的图仍算在用', () => {
+  const snap = reviewQuestionSnapshot({ id: 'q1', text: '题', type: 'choice', options: ['a', 'b'], answer: 'a' },
+    { id: 'k1', images: [{ id: 'imGroup', name: 'g.png' }] });
+  assert.equal(snap.images[0].id, 'imGroup');
+  const snapOwn = reviewQuestionSnapshot({ id: 'q2', text: '题', images: [{ id: 'imOwn' }] },
+    { images: [{ id: 'imGroup' }] });
+  assert.equal(snapOwn.images[0].id, 'imOwn'); // 题自带图不覆盖
+
+  const projObj = {
+    kps: [
+      { id: 'k1', images: [{ id: 'imGroup' }], questions: { choice: [{ id: 'q1', images: [{ id: 'imQ' }] }] }, examSnaps: { q0: { images: [{ id: 'imHistKp' }] } } },
+      { id: 'k2', images: [{ id: 'imKeep' }] }
+    ],
+    papers: [{ id: 'p1', snaps: { q1: { images: [{ id: 'imPaper' }] } } }],
+    paperDrafts: [{ id: 'd1', snaps: { q2: { images: [{ id: 'imDraft' }] } } }]
+  };
+  const all = projectRetainedImageIds(projObj);
+  ['imGroup', 'imQ', 'imHistKp', 'imKeep', 'imPaper', 'imDraft'].forEach(id => assert.ok(all.has(id), id + ' 应在全量引用中'));
+  const excl = retainedImageIdsExcludingKp(projObj, 'k1');
+  assert.equal(excl.has('imGroup'), false); // 被删组独占的组级图不保留
+  assert.equal(excl.has('imQ'), false);
+  assert.equal(excl.has('imHistKp'), false);
+  assert.equal(excl.has('imKeep'), true);
+  assert.equal(excl.has('imPaper'), true); // 已交卷快照引用的图仍保留
+  assert.equal(excl.has('imDraft'), true); // 草稿快照引用的图仍保留
+});
+
+test('错题本打印答案带字母与原文，题干行含字母选项与小问', () => {
+  const single = { id: 'q1', type: 'choice', text: '选', options: ['甲', '乙'], answer: '乙' };
+  assert.equal(printWrongbookAnswerText(single), 'B．乙');
+  const multi = { id: 'q2', type: 'choice', multi: true, text: '多', options: ['甲', '乙', '丙'], answer: '甲；丙' };
+  assert.equal(printWrongbookAnswerText(multi), examCorrectAnswerText(multi));
+  assert.ok(printWrongbookAnswerText(multi).includes('甲'));
+  const fill = { id: 'q3', type: 'fill_blank', blanks: ['春天', '秋天'], answer: '春天' };
+  assert.equal(printWrongbookAnswerText(fill), '(1) 春天；(2) 秋天');
+  const short = { id: 'q4', type: 'short_answer', parts: [{ no: '(1)', text: '一' }, { no: '(2)', text: '二' }], partsAnswers: ['答一', '答二'] };
+  assert.equal(printWrongbookAnswerText(short), '(1) 答一\n(2) 答二');
+  const shared = {
+    type: 'choice', lead: '共用材料', text: '', options: ['甲', '乙'],
+    subs: [{ subNo: '(1)', text: '小题一', answer: '甲' }, { subNo: '(2)', text: '小题二', answer: '乙' }]
+  };
+  const sLines = printWrongbookQuestionLines(shared);
+  assert.ok(sLines.includes('  A．甲') && sLines.includes('(1) 小题一') && sLines[0] === '共用材料');
+  const ans = printWrongbookAnswerText(shared);
+  assert.ok(ans.includes('A．甲') && ans.includes('B．乙'));
+});
+
+test('答卷行图片回退不借用其他组的图', () => {
+  ctx.proj = () => ({ kps: [{ id: 'kKeep', images: [] }] });
+  assert.equal(examRowKpOf({ kpId: 'kGone' }, { id: 'kKeep' }), null);
+  assert.equal(examRowKpOf({ kpId: 'kKeep' }, null).id, 'kKeep');
+  assert.equal(examRowKpOf({}, { id: 'kKeep' }).id, 'kKeep');
+  delete ctx.proj;
+});
+
+test('带图题库满足其余三级条件可进刷题，内嵌图入题且题级配图优先于组级图', () => {
+  const rows = [];
+  ['第1章·甲', '第1章·乙'].forEach((k, i) => {
+    rows.push({ no: i * 3 + 1, type: '单选', body: ['读图选择', { img: 'data:image/jpeg;base64,QUJD' }], options: ['甲', '乙'], answer: '甲', knowledge: k });
+    rows.push({ no: i * 3 + 2, type: '填空', body: ['甲是____'], answer: '甲', knowledge: k });
+    rows.push({ no: i * 3 + 3, type: '简答', body: ['简述甲'], answer: '甲的定义', knowledge: k });
+  });
+  const parsed = parseQuestionJSON(JSON.stringify(rows));
+  assert.equal(parsed.ok, true);
+  const chk = jsonStudyEligibility(parsed.items, parsed.unsupported.length);
+  assert.equal(chk.ok, true);
+  assert.equal(chk.hasImages, 2);
+
+  // 模拟压缩阶段给内嵌图分配统一 imageId（同一份文件同一张图共用一个 imageBank id）
+  parsed.items[0].inlineImages[0].imageId = 'json:fid1:inline1';
+  parsed.items[3].inlineImages[0].imageId = 'json:fid1:inline1';
+  const q1 = buildJSONQuestion(parsed.items[0], 0, '测试', null).q;
+  const q4 = buildJSONQuestion(parsed.items[3], 3, '测试', null).q;
+  assert.equal(q1.images.length, 1);
+  assert.equal(q1.images[0].id, 'json:fid1:inline1');
+  assert.equal(q4.images[0].id, 'json:fid1:inline1'); // 两题引用同一压缩图 id，不重复存
+
+  ctx.imageBank.imQ = { dataUrl: 'data:image/jpeg;base64,QUJD', name: 'q.jpg' };
+  ctx.imageBank.imK = { dataUrl: 'data:image/jpeg;base64,REVG', name: 'k.jpg' };
+  const kpImgs = { images: [{ id: 'imK', marker: 1 }] };
+  const qImgs = { images: [{ id: 'imQ', marker: 1 }] };
+  assert.ok(questionImagesHtml(qImgs, kpImgs).includes('QUJD'));
+  assert.ok(!questionImagesHtml(qImgs, kpImgs).includes('REVG'));
+  assert.ok(questionImagesHtml({ images: [] }, kpImgs).includes('REVG')); // 无题级图时回退组级
+  delete ctx.imageBank.imQ;
+  delete ctx.imageBank.imK;
+});
+
+test('缺图检测：未配对占位、网址/路径占位、损坏内嵌图分别识别并带题号', () => {
+  const parsed = parseQuestionJSON(JSON.stringify([
+    { no: 3, type: '单选', body: ['旧占位图', { img: 2 }], options: ['甲', '乙'], answer: '甲' },
+    { no: 7, type: '单选', body: ['网络图', { img: 'https://example.com/a.png' }], options: ['甲', '乙'], answer: '甲' },
+    { no: 12, type: '单选', body: ['坏内嵌图'], options: ['甲', '乙'], answer: '甲' },
+    { no: 15, type: '单选', body: ['纯文字题'], options: ['甲', '乙'], answer: '甲' }
+  ]));
+  parsed.items[2].badImages = 1; // 模拟内嵌图压缩/解码失败后记入的计数
+  const missAll = jsonMissingImageRows(parsed, null);
+  assert.equal(missAll.length, 3);
+  assert.equal(missAll[0].label, '第 3 题');
+  assert.ok(missAll[0].reasons.includes('未配上图片文件') && missAll[0].reasons.includes('img2'));
+  assert.ok(missAll[1].reasons.includes('网址/本机路径'));
+  assert.ok(missAll[2].reasons.includes('损坏'));
+  // 外部图片配上 img2 后，第 3 题不再缺图
+  const missAfter = jsonMissingImageRows(parsed, n => String(n) === '2');
+  assert.equal(missAfter.length, 2);
+});
+
+test('考试深度解析缓存归属：原题未改共享原题缓存，原题已改或已删用本卷快照', () => {
+  const orig = { type: 'choice', text: '什么是甲', options: ['甲', '乙'], answer: '甲' };
+  const sameSnap = { type: 'choice', text: '什么是甲', options: ['甲', '乙'], answer: '甲' };
+  const oldSnap = { type: 'choice', text: '什么是乙', options: ['甲', '乙'], answer: '乙' };
+  const snapObj = Object.assign({}, oldSnap);
+  assert.equal(resolveExamQaQuestion(orig, sameSnap, snapObj), orig); // 严格同一对象引用，共享 q.qa
+  assert.equal(resolveExamQaQuestion(orig, oldSnap, snapObj), snapObj);
+  assert.equal(resolveExamQaQuestion(null, oldSnap, snapObj), snapObj);
+});
+
+console.log('\n[32] 新功能路径接线的静态守卫');
+
+test('重出题、切页暂停、清空、合并、打印标题不再走旧路径', () => {
+  assert.ok(fn('08-study.js', 'regenerateKP').includes('callOneKPQuestions'), '单条重出题应走 callOneKPQuestions');
+  assert.ok(!fn('08-study.js', 'regenerateKP').includes('请只为下面这一条知识点出题'), '单条重出题不应残留旧提示词');
+  assert.ok(fn('12-helpers.js', 'switchTab').includes('leaveExamView()'), '切页应暂停计时并保存');
+  assert.ok(!fn('12-helpers.js', 'switchTab').includes('计时会继续'), '切页文案不应再写计时会继续');
+  const ca = fn('10-import-export.js', 'clearAll');
+  ['p.papers', 'p.paperDrafts', 'p.drillSessions'].forEach(s => assert.ok(ca.includes(s), 'clearAll 应清理 ' + s));
+  const mp = fn('10-import-export.js', 'mergeProjectInto');
+  ['drillFullStats(srcKp)', 'mergeExamHistoryRecords', 'mergePapersRecordsInto', 'mergePaperDraftsInto', 'mergeDrillSessionsInto']
+    .forEach(s => assert.ok(mp.includes(s), 'mergeProjectInto 应包含 ' + s));
+  assert.ok(fn('18-paper.js', 'paperPrintWindow').includes('kpDisplayTitle(kpMain'), '单组模拟考打印标题应跟随练习组名称');
+  assert.ok(fn('13-drill.js', 'closeExamForDrill').includes('confirm('), '开始练习打断考试前应确认');
+  assert.ok(fn('09-bank.js', 'deleteKP').includes('examUsesKp(kpId)'), '删除组时应识别随机卷中的该组');
+  assert.ok(fn('10-import-export.js', 'collectProjectImages').includes('projectRetainedImageIds(p)'), '单项目导出应包含快照引用的图片');
+  const bodyHtml = readFileSync(join(ROOT, 'src/body.html'), 'utf8');
+  assert.ok(!bodyHtml.includes('选图片（可选，可多选）'), '主按钮行不应再摆「选图片」按钮');
+  assert.ok(bodyHtml.includes('id="jsonImgInput"'), '旧版配图输入框应收进折叠兼容区保留');
+  const imp = fn('16-exam.js', 'importJsonToBank');
+  assert.ok(imp.includes('jsonMissingImageRows('), '导入前应先做缺图检测');
+  assert.ok(imp.includes('alert(lines.join'), '缺图拦截应弹出点名题号的说明');
+  assert.ok(!fn('17-qa.js', 'qaConfirmOpen').includes('剧透'), '深度解析确认弹窗不应残留剧透旧话');
+  assert.ok(fn('08-study.js', 'renderQuestionImages').includes('q.images'), '刷题配图应支持题级 q.images');
+  assert.ok(fn('16-exam.js', 'examRowsHtml').includes('openExamQaOverlay('), '交卷结果与答卷回顾应提供深度解析入口');
+  assert.ok(fn('09-bank.js', 'deleteKP').includes('清零记录'), '练习组删除弹窗不应再误导用斩杀');
+  assert.ok(fn('08-study.js', 'toggleUnderstandOnly').includes('understandBtnState('), '仅了解切换应按题目类型区分作用范围');
+});
+
+test('仅了解按钮状态：简答题看自身，选择/填空看本知识点简答是否全跳过', () => {
+  const sa1 = { type: 'short_answer', understandOnly: false };
+  const sa2 = { type: 'short_answer', understandOnly: true };
+  const kp = { questions: { short_answer: [sa1, sa2] } };
+  const c = { type: 'choice' };
+  assert.equal(understandBtnState(kp, sa1).active, false);
+  assert.equal(understandBtnState(kp, sa1).scope, 'one');
+  assert.equal(understandBtnState(kp, sa2).active, true);
+  assert.equal(understandBtnState(kp, sa2).scope, 'one');
+  assert.equal(understandBtnState(kp, c).active, false); // 还没全跳过
+  assert.equal(understandBtnState(kp, c).scope, 'kp_short');
+  sa1.understandOnly = true;
+  assert.equal(understandBtnState(kp, c).active, true); // 全部跳过 → 高亮
+  const emptyKp = { questions: { short_answer: [] } };
+  assert.equal(understandBtnState(emptyKp, c).active, false);
+  assert.ok(understandBtnState(emptyKp, c).tip.includes('没有简答题'));
 });
 
 console.log(`\n${passed} 项通过${process.exitCode ? '，存在失败' : '，全部通过'}\n`);

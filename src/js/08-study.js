@@ -23,7 +23,7 @@ function renderEmptyState() {
     guide.innerHTML = steps.map((s, i) => '<div style="margin-bottom:6px;">' + (i + 1) + '、' + s + '</div>').join('');
     guide.style.display = '';
     if (icon) icon.textContent = '🚀';
-    if (title) title.textContent = '欢迎使用 AI 刷题助手';
+    if (title) title.textContent = '欢迎使用 AI 智记';
     if (desc) desc.textContent = '只需三步，AI 帮你生成定制化记忆题目';
   } else {
     guide.style.display = 'none';
@@ -338,7 +338,9 @@ function renderQuestionImages() {
   const box = document.getElementById('qImages');
   if (!box) return;
   const kp = data.currentKP;
-  const imgs = (kp && kp.images) || [];
+  const q = data.currentQuestion;
+  // 题级配图优先（JSON 导入的每题配图挂在 q.images 上），没有才回退组级配图（AI 按段落出题挂在 kp.images）
+  const imgs = (q && Array.isArray(q.images) && q.images.length) ? q.images : ((kp && kp.images) || []);
   const parts = [];
   imgs.forEach(im => {
     const rec = imageBank[im.id];
@@ -699,12 +701,12 @@ function deleteProject(id) {
   const p = data.projects.find(p => p.id === id);
   if (!p) return;
   if (!confirm(`确定删除项目"${p.name}"及其所有题目？此操作不可恢复！`)) return;
-  // 回收这个项目独占的图片
-  const removedImgs = projectImageIds(p);
+  // 回收这个项目独占的图片（含历史答卷/卷子快照引用的图；其他项目快照还在引用的保留）
+  const removedImgs = projectRetainedImageIds(p);
   const stillUsed = new Set();
   data.projects.forEach(other => {
     if (other.id === id) return;
-    projectImageIds(other).forEach(imgId => stillUsed.add(imgId));
+    projectRetainedImageIds(other).forEach(imgId => stillUsed.add(imgId));
   });
   let cleaned = 0;
   removedImgs.forEach(imgId => {
@@ -712,14 +714,37 @@ function deleteProject(id) {
     if (imageBank[imgId]) { delete imageBank[imgId]; cleaned++; }
   });
   if (cleaned) saveImageBank();
+  const wasActive = data.activeProjectId === id;
+  if (wasActive && typeof examState !== 'undefined' && examState) {
+    if (examState.timer) clearInterval(examState.timer);
+    examState = null;
+  }
+  if (wasActive && typeof paperDraftTimer !== 'undefined' && paperDraftTimer) {
+    clearTimeout(paperDraftTimer);
+    paperDraftTimer = null;
+  }
+  if (wasActive && typeof drillState !== 'undefined') drillState = null;
   data.projects = data.projects.filter(p => p.id !== id);
-  if (data.activeProjectId === id) {
+  if (wasActive) {
     data.activeProjectId = data.projects[0].id;
+    data.currentKP = null;
+    data.currentQuestion = null;
   }
   saveData(data);
   renderProjectList();
   renderBank();
   renderStudy();
+  renderDrillList();
+  if (wasActive) {
+    ['drillCard', 'drillDone', 'examCard', 'examResult'].forEach(cid => {
+      const el = document.getElementById(cid);
+      if (el) el.style.display = 'none';
+    });
+    const listCard = document.getElementById('drillListCard');
+    if (listCard) listCard.style.display = '';
+    const histOv = document.getElementById('drillHistOverlay');
+    if (histOv) histOv.remove();
+  }
   updateTopBar();
   toast('项目已删除', 'info');
 }
@@ -737,12 +762,19 @@ function switchProject(id) {
       return;
     }
     exitExam();
+  } else if (examState) {
+    // 已交卷结果页属于旧项目：历史已写入原项目记录，切项目直接收起，不带进新项目
+    if (examState.timer) clearInterval(examState.timer);
+    examState = null;
   }
-  const drillView = document.getElementById('view-drill');
-  const onDrill = !!(drillView && drillView.style.display !== 'none');
-  if (onDrill && typeof drillState !== 'undefined' && drillState && typeof drillHasProgress === 'function' && drillHasProgress(drillState)) {
-    drillSaveProgress();   // 先存回旧项目，再切换
+  if (typeof paperDraftTimer !== 'undefined' && paperDraftTimer) {
+    clearTimeout(paperDraftTimer);
+    paperDraftTimer = null;
   }
+  if (drillState && typeof drillHasProgress === 'function' && drillHasProgress(drillState)) {
+    drillSaveProgress();   // 先存回旧项目，再切换（即使当前停在题库页，练习进度也不能丢）
+  }
+  drillState = null;
   data.activeProjectId = id;
   data.currentKP = null;
   data.currentQuestion = null;
@@ -752,15 +784,12 @@ function switchProject(id) {
   renderStudy();
   updateTopBar();
   // 练习页不跟着项目切换重新渲染，会残留上一个项目的题目或考试界面
-  if (onDrill) {
-    document.getElementById('drillCard').style.display = 'none';
-    document.getElementById('drillDone').style.display = 'none';
-    document.getElementById('examCard').style.display = 'none';
-    document.getElementById('examResult').style.display = 'none';
-    document.getElementById('drillListCard').style.display = '';
-    if (typeof drillState !== 'undefined') drillState = null;
-    renderDrillList();
-  }
+  document.getElementById('drillCard').style.display = 'none';
+  document.getElementById('drillDone').style.display = 'none';
+  document.getElementById('examCard').style.display = 'none';
+  document.getElementById('examResult').style.display = 'none';
+  document.getElementById('drillListCard').style.display = '';
+  renderDrillList();
   const p = proj();
   toast(`已切换到"${p.name}"`, 'info');
 }
@@ -924,7 +953,7 @@ function showFeedback(isCorrect, explanation, answer, tier) {
     fb.innerHTML += `<div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(0,0,0,.1);">
       <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
         <span id="origKPToggle" style="font-size:.78rem;color:var(--primary);cursor:pointer;user-select:none;" onclick="toggleOriginalKP()">📖 查看原知识点 ▾</span>
-        <span style="font-size:.78rem;cursor:pointer;user-select:none;${kp.inWrongBook ? 'color:var(--warning);' : 'color:var(--text-muted);'}" onclick="toggleWrongBookFromFeedback()">${kp.inWrongBook ? '★ 移出错题本' : '☆ 加入错题本'}</span>
+        <span style="font-size:.78rem;cursor:pointer;user-select:none;${kp.inWrongBook ? 'color:var(--warning);' : 'color:var(--text-muted);'}" title="按整条知识点加入错题本（整组题一起练）" onclick="toggleWrongBookFromFeedback()">${kp.inWrongBook ? '★ 移出错题本' : '☆ 加入错题本'}</span>
         <span style="font-size:.78rem;cursor:pointer;user-select:none;color:var(--text-muted);" onclick="reportBadQuestion()">答案有误？点此纠正</span>
       </div>
       <div style="font-size:.7rem;color:var(--text-muted);margin-top:6px;opacity:.7;">💭 ${tip}</div>
@@ -1059,10 +1088,38 @@ function restoreFromUnderstand(kpId) {
   toast('已恢复全部题目为正常刷题模式', 'info');
 }
 
-// ── Understand-only toggle (per-question) ──
+// ── Understand-only toggle ──
+// 规则：在简答题上点「!」只跳过这一道简答；在选择/填空题上点「!」跳过本知识点的全部简答（选择填空照刷，到简答阶段自动通关），再点一次恢复全部简答。
+function understandBtnState(kp, q) {
+  if (!q) return { active: false, scope: 'one', tip: '标仅了解' };
+  if (q.type === 'short_answer') {
+    const active = !!q.understandOnly;
+    return { active, scope: 'one', tip: active ? '这道简答已跳过（简答阶段不再出），点击恢复' : '只跳过这道简答（简答阶段不再出它）' };
+  }
+  const saqs = ((kp && kp.questions && kp.questions.short_answer) || []).filter(sq => sq && !sq.needsAnswer);
+  const allSkip = saqs.length > 0 && saqs.every(sq => sq.understandOnly);
+  const tip = saqs.length === 0
+    ? '这条知识点没有简答题可跳过'
+    : (allSkip ? '本知识点的简答题已全部跳过，点击恢复' : '本知识点仅了解：跳过它的全部简答（选择/填空照刷）');
+  return { active: allSkip, scope: 'kp_short', tip };
+}
+
 function toggleUnderstandOnly() {
   const q = data.currentQuestion;
   if (!q) return;
+  const kp = data.currentKP;
+  const st = understandBtnState(kp, q);
+  if (st.scope === 'kp_short') {
+    const saqs = (kp && kp.questions && kp.questions.short_answer || []).filter(sq => sq && !sq.needsAnswer);
+    if (!saqs.length) { toast('这条知识点没有简答题可跳过', 'info'); return; }
+    const skip = !st.active; // 未全跳过则全跳过，已全跳过则全部恢复
+    saqs.forEach(sq => { sq.understandOnly = skip; });
+    saveData(data);
+    updateKPButtons();
+    toast(skip ? '已设为本知识点仅了解：跳过全部简答，选择填空照常刷（到简答阶段自动通关）' : '已恢复本知识点的全部简答题', 'info');
+    return;
+  }
+
   q.understandOnly = !q.understandOnly;
   saveData(data);
   updateKPButtons();
@@ -1074,12 +1131,10 @@ function toggleUnderstandOnly() {
     const typeLabel = questionTypeLabel(q.type, q) + (q.understandOnly ? ' (了解)' : '');
     badge.textContent = typeLabel;
   }
-  // If toggled on a short_answer question and all SA questions are now understandOnly, auto-promote
-  if (q.understandOnly && data.currentKP && data.currentKP.currentLevel === 'short_answer') {
-    const saqs = data.currentKP.questions.short_answer || [];
+  // 简答阶段若所有简答都标了仅了解，直接判掌握
+  if (q.understandOnly && kp && kp.currentLevel === 'short_answer') {
+    const saqs = kp.questions.short_answer || [];
     if (saqs.length > 0 && saqs.every(sq => sq.understandOnly)) {
-      // All short_answer questions are understandOnly — advance KP
-      const kp = data.currentKP;
       kp.currentLevel = 'mastered';
       kp.masteredAt = Date.now();
       if (kp.inWrongBook) { kp.wrongCycles = (kp.wrongCycles || 0) + 1; kp._wrongJustMastered = true; }
@@ -1089,7 +1144,7 @@ function toggleUnderstandOnly() {
       return;
     }
   }
-  toast(q.understandOnly ? '本题已标为仅了解（选择+填空后跳过简答）' : '已取消仅了解标记，恢复完整三级递进', 'info');
+  toast(q.understandOnly ? '这道简答已跳过（简答阶段不再出它）' : '已恢复这道简答题', 'info');
 }
 
 // ── Wrong book toggle ──
@@ -1100,7 +1155,7 @@ function toggleWrongBook() {
   if (!kp.inWrongBook) { kp.wrongCycles = 0; kp._wrongJustMastered = false; }
   saveData(data);
   updateKPButtons();
-  toast(kp.inWrongBook ? '已加入错题本' : '已移出错题本', 'info');
+  toast(kp.inWrongBook ? '已把本知识点加入错题本（整组题一起练）' : '已把本知识点移出错题本', 'info');
 }
 
 let _pendingBatchNum = 0;
@@ -1390,17 +1445,47 @@ async function regenerateKP(kpId) {
   const p = proj();
   const kp = (p.kps || []).find(k => k.id === kpId);
   if (!kp) return;
-  if (!confirm('重新生成这条知识点的题目？\n\n会调用一次 API，覆盖现有题目，并把它的刷题进度重置到第一级。')) return;
+  if (!confirm('重新生成这条知识点的题目？\n\n会调用一次 API，覆盖现有题目（旧题上的深度解析也会随旧题被替换），并把刷题进度重置到起始题型。\n\n已交卷的模考记录与答卷快照会保留，仍可回看。')) return;
   const btn = document.getElementById('qvRegenBtn');
   if (btn) { btn.disabled = true; btn.textContent = '生成中...'; }
   try {
-    const result = await callDeepSeekAPI(
-      '请只为下面这一条知识点出题，knowledge_points 数组里只放这一条，不要拆分也不要合并：\n\n' + kp.content,
-      null
-    );
-    const checked = validateAndRepair(parseAIResult(result));
+    // 与批量生成共用同一条链路：单条提示词 + 主题名/同资料其他主题（用于干扰项）+ 配图，再兜底合并为一条
+    const rawImgs = [];
+    const seenImg = new Set();
+    const collectIm = im => {
+      if (!im || !im.id || seenImg.has(im.id)) return;
+      const rec = imageBank[im.id];
+      if (!rec || !rec.dataUrl) return;
+      seenImg.add(im.id);
+      rawImgs.push({ id: im.id, name: im.name || rec.name || '', marker: rawImgs.length + 1, dataUrl: rec.dataUrl });
+    };
+    (kp.images || []).forEach(collectIm);
+    ['choice', 'fill_blank', 'short_answer'].forEach(t => {
+      ((kp.questions && kp.questions[t]) || []).forEach(q => (q.images || []).forEach(collectIm));
+    });
+    const imgs = rawImgs.map((im, i) => {
+      const orig = (kp.images || []).find(x => x && x.id === im.id);
+      return orig && orig.marker ? Object.assign({}, im, { marker: orig.marker }) : im;
+    });
+    let subImgs = imgs.filter(im => String(kp.content || '').includes('[图' + im.marker + ']'));
+    if (!subImgs.length && imgs.length) subImgs = imgs;
+    const kpTitle = kp.title || (Array.isArray(kp.tags) && kp.tags[0]) || '';
+    const siblingTitles = (p.kps || [])
+      .filter(k => k && k.id !== kp.id)
+      .map(k => k.title || (Array.isArray(k.tags) && k.tags[0]) || '')
+      .filter(Boolean);
+    const result = await callOneKPQuestions(kp.content, null, subImgs, kpTitle, siblingTitles);
+    const one = mergeKPsToOne(parseAIResult(result), kp.content, kp.tags);
+    if (one) {
+      if (kp.title) one.title = kp.title;
+      if (kp.topic) one.topic = kp.topic;
+      if (kp.topicLead) one.topicLead = kp.topicLead;
+    }
+    const checked = validateAndRepair(one ? [one] : []);
     if (!checked.kps.length) throw new Error('生成结果未通过质检，请重试一次');
+    attachImagesToKPs(checked.kps, subImgs);
     const nk = checked.kps[0];
+    if ((!nk.images || !nk.images.length) && kp.images && kp.images.length) nk.images = kp.images;
     kp.questions = nk.questions;
     if (nk.tags && nk.tags.length) kp.tags = nk.tags;
     kp.currentLevel = (getLevelOrder(kp) || ['choice'])[0];
@@ -1472,30 +1557,26 @@ function refreshQuestionStats() {
 function updateKPButtons() {
   const kp = data.currentKP;
   const q = data.currentQuestion;
-  // Understand button — per-question state
+  // Understand button — 简答题只切自己，选择/填空切整条知识点的简答
   const uBtn = document.getElementById('qpUnderstandBtn');
   const uTip = document.getElementById('qpUnderstandTip');
   const wrap = document.getElementById('qpUnderstandWrap');
   if (!kp || !uBtn) return;
   wrap.style.display = '';
-  if (q && q.understandOnly) {
-    uBtn.classList.add('flagged');
-    uTip.textContent = '本题已标为仅了解，点击取消';
-  } else {
-    uBtn.classList.remove('flagged');
-    uTip.textContent = '标本题为了解型（跳过简答）';
-  }
-  // Star button
+  const uSt = understandBtnState(kp, q);
+  uBtn.classList.toggle('flagged', !!uSt.active);
+  uTip.textContent = uSt.tip;
+  // Star button（错题本按整条知识点收录）
   const sBtn = document.getElementById('qpStarBtn');
   const sTip = document.getElementById('qpStarTip');
   if (kp.inWrongBook) {
     sBtn.classList.add('starred');
     sBtn.textContent = '★';
-    sTip.textContent = `错题本中${kp.wrongCycles > 0 ? ' (已攻克' + kp.wrongCycles + '次)' : ''}，点击移出`;
+    sTip.textContent = `本知识点在错题本中${kp.wrongCycles > 0 ? ' (已攻克' + kp.wrongCycles + '次)' : ''}，点击移出`;
   } else {
     sBtn.classList.remove('starred');
     sBtn.textContent = '☆';
-    sTip.textContent = '加入错题本';
+    sTip.textContent = '把本知识点加入错题本（整组题一起练）';
   }
 }
 
@@ -1650,8 +1731,9 @@ function toggleWrongBookFromFeedback() {
   links.forEach(el => {
     el.style.color = kp.inWrongBook ? 'var(--warning)' : 'var(--text-muted)';
     el.textContent = kp.inWrongBook ? '★ 移出错题本' : '☆ 加入错题本';
+    el.title = '按整条知识点加入错题本（整组题一起练）';
   });
-  toast(kp.inWrongBook ? '已加入错题本' : '已移出错题本', 'info');
+  toast(kp.inWrongBook ? '已把本知识点加入错题本（整组题一起练）' : '已把本知识点移出错题本', 'info');
 }
 
 function toggleOriginalKP() {
@@ -1669,34 +1751,74 @@ function toggleOriginalKP() {
 }
 
 
+// 错题本打印参考答案：选择题统一走“字母．选项原文”（含共用选项/完型），填空多空带序号，简答带小问
+function printWrongbookAnswerText(q) {
+  if (!q) return '';
+  if (q.type === 'choice') return examCorrectAnswerText(q);
+  if (q.type === 'fill_blank') {
+    const bs = (Array.isArray(q.blanks) ? q.blanks : [])
+      .map(b => String(b == null ? '' : b).trim()).filter(Boolean);
+    if (bs.length === 1) return bs[0];
+    if (bs.length > 1) return bs.map((b, i) => '(' + (i + 1) + ') ' + b).join('；');
+  }
+  if (Array.isArray(q.parts) && q.parts.length && Array.isArray(q.partsAnswers)) {
+    return q.parts.map((p, i) => (p.no || ('(' + (i + 1) + ')')) + ' ' + (q.partsAnswers[i] || '（原文没给答案）')).join('\n');
+  }
+  if (Array.isArray(q.answer)) return q.answer.map(String).join('；');
+  return String(q.answer || '').trim() || '（原文没给答案）';
+}
+
+// 错题本打印题干与选项行（纯文本）
+function printWrongbookQuestionLines(q) {
+  const lines = [];
+  if (!q) return lines;
+  if (q.lead) lines.push(String(q.lead));
+  if (q.text) lines.push(String(q.text));
+  if (Array.isArray(q.options) && q.options.length) {
+    q.options.forEach((o, i) => lines.push('  ' + optionLetterAt(i) + '．' + (typeof normOptionText === 'function' ? normOptionText(o) : String(o))));
+  }
+  if (Array.isArray(q.subs) && q.subs.length) {
+    q.subs.forEach((s, i) => lines.push((s.subNo || s.no || ('(' + (i + 1) + ')')) + ' ' + (s.text || '')));
+  }
+  if (Array.isArray(q.parts) && q.parts.length) {
+    q.parts.forEach((p, i) => lines.push((p.no || ('(' + (i + 1) + ')')) + ' ' + (p.text || '')));
+  }
+  return lines;
+}
+
 function printWrongbook() {
   const wrongKPs = proj().kps.filter(k => k.inWrongBook && !k.hidden);
   if (wrongKPs.length === 0) { toast('错题本中没有可打印的内容', 'error'); return; }
-  let lines = [];
-  wrongKPs.forEach((kp, i) => {
-    lines.push('========================================');
-    lines.push('【知识点 ' + (i + 1) + '】' + (kp.content || (Array.isArray(kp.tags) ? kp.tags.join(' · ') : '')));
-    if (Array.isArray(kp.tags) && kp.tags.length) lines.push('标签：' + kp.tags.join(', '));
-    lines.push('');
+  const sections = wrongKPs.map((kp, i) => {
+    const blocks = [];
+    blocks.push('<div class="wb-kp">【知识点 ' + (i + 1) + '】' + escapeHtml(kp.content || (Array.isArray(kp.tags) ? kp.tags.join(' · ') : '')) + '</div>');
+    if (Array.isArray(kp.tags) && kp.tags.length) blocks.push('<div class="wb-tags">标签：' + escapeHtml(kp.tags.join(', ')) + '</div>');
     ['choice', 'fill_blank', 'short_answer'].forEach(lvl => {
       const qs = kp.questions[lvl] || [];
-      if (qs.length === 0) return;
-      const lvlName = {choice: '选择题', fill_blank: '填空题', short_answer: '简答题'}[lvl];
       qs.forEach((q, qi) => {
-        lines.push('【' + lvlName + ' ' + (qi + 1) + '】' + q.text);
-        if (lvl === 'choice' && q.options) {
-          q.options.forEach(o => lines.push('  ' + o));
-        }
-        lines.push('答案：' + (Array.isArray(q.blanks) ? q.blanks.join('、') : Array.isArray(q.answer) ? q.answer.join(', ') : q.answer));
-        lines.push('');
+        const imgsHtml = questionImagesHtml(q, kp) || '';
+        blocks.push('<div class="wb-q">'
+          + '<div class="wb-qt">【' + escapeHtml(questionTypeLabel(lvl, q)) + ' ' + (qi + 1) + '】</div>'
+          + '<div class="wb-qs">' + printWrongbookQuestionLines(q).map(l => escapeHtml(l)).join('<br>') + '</div>'
+          + imgsHtml
+          + '<div class="wb-qa"><b>参考答案：</b>' + escapeHtml(printWrongbookAnswerText(q)) + '</div>'
+          + (q.explanation ? '<div class="wb-qa"><b>解析：</b>' + escapeHtml(q.explanation) + '</div>' : '')
+          + '</div>');
       });
     });
-  });
-  const content = lines.join('\n');
+    return '<section class="wb-sec">' + blocks.join('') + '</section>';
+  }).join('');
   const w = window.open('', '_wrongbook_print');
-  w.document.write('<pre style="font-family:inherit;white-space:pre-wrap;max-width:720px;margin:0 auto;padding:20px;line-height:1.8;font-size:14px;">' + content.replace(/</g, '&lt;') + '</pre><script>window.onload=function(){window.print();}<\/script>');
+  w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>错题本打印</title>'
+    + '<style>body{font-family:inherit;color:#111;line-height:1.75;font-size:14px;max-width:760px;margin:0 auto;padding:20px;}'
+    + '.wb-sec{border-bottom:1px solid #ddd;margin-bottom:18px;padding-bottom:8px;}'
+    + '.wb-kp{font-weight:700;font-size:16px;margin:10px 0 4px;}.wb-tags{color:#555;font-size:12px;margin-bottom:6px;}'
+    + '.wb-q{margin:10px 0;break-inside:avoid;}.wb-qt{font-weight:600;color:#333;}.wb-qs{margin:4px 0;}'
+    + '.q-images img,img{max-width:100%;max-height:360px;display:block;margin:6px 0;object-fit:contain;}'
+    + '.wb-qa{font-size:13px;color:#333;margin-top:4px;}</style></head><body>'
+    + sections + '<script>window.onload=function(){window.print();}<\/script></body></html>');
   w.document.close();
-  toast('已生成' + wrongKPs.length + '个错题知识点的打印页面，可保存为 PDF', 'success');
+  toast('已生成' + wrongKPs.length + '个错题知识点的打印页面（含答案与配图），可保存为 PDF', 'success');
 }
 
 function nextQuestion() {

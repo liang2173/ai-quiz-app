@@ -92,6 +92,50 @@ function projectImageIds(p) {
   return ids;
 }
 
+// 题目快照（答卷回看/随机卷记录里存的精简题）引用的图片 id
+function snapshotImageIds(snap) {
+  const ids = new Set();
+  if (snap && Array.isArray(snap.images)) {
+    snap.images.forEach(im => { if (im && im.id) ids.add(String(im.id)); });
+  }
+  return ids;
+}
+
+// 一组题目快照表（{ qid: snap }）里引用的全部图片 id
+function snapsMapImageIds(snaps) {
+  const ids = new Set();
+  if (!snaps || typeof snaps !== 'object') return ids;
+  Object.keys(snaps).forEach(k => snapshotImageIds(snaps[k]).forEach(id => ids.add(id)));
+  return ids;
+}
+
+// 项目内所有仍被保留的数据（题目、组级图、模考快照、卷子记录快照、草稿快照）引用的图片 id
+// 删除/清空回收图片时用它判断“还有没有用”，避免删掉后历史答卷里的图裂开
+function projectRetainedImageIds(p) {
+  const ids = projectImageIds(p);
+  ((p && p.kps) || []).forEach(kp => {
+    snapsMapImageIds(kp && kp.examSnaps).forEach(id => ids.add(id));
+  });
+  ((p && p.papers) || []).forEach(rec => snapsMapImageIds(rec && rec.snaps).forEach(id => ids.add(id)));
+  const drafts = ((p && p.paperDrafts) || []).concat(p && p.paperDraft ? [p.paperDraft] : []);
+  drafts.forEach(d => snapsMapImageIds(d && d.snaps).forEach(id => ids.add(id)));
+  return ids;
+}
+
+// 某项目里“除了被删知识点 kpId 以外的题库条目外”仍保留的图片引用
+function retainedImageIdsExcludingKp(p, excludeKpId) {
+  const ids = new Set();
+  ((p && p.kps) || []).forEach(kp => {
+    if (!kp || kp.id === excludeKpId) return;
+    kpImageIds(kp).forEach(id => ids.add(id));
+    snapsMapImageIds(kp.examSnaps).forEach(id => ids.add(id));
+  });
+  ((p && p.papers) || []).forEach(rec => snapsMapImageIds(rec && rec.snaps).forEach(id => ids.add(id)));
+  const drafts = ((p && p.paperDrafts) || []).concat(p && p.paperDraft ? [p.paperDraft] : []);
+  drafts.forEach(d => snapsMapImageIds(d && d.snaps).forEach(id => ids.add(id)));
+  return ids;
+}
+
 function imageMimeByName(name) {
   const ext = (name.split('.').pop() || '').toLowerCase();
   if (ext === 'png') return 'image/png';
@@ -273,7 +317,8 @@ function clozeChoiceDisplay(q, sep) {
 }
 
 // 历史答卷只存一份精简的题目快照，避免后续改题库后旧记录对不上
-function reviewQuestionSnapshot(q) {
+// 若题目本身没绑图而所属练习组/知识点有组级图，把组级图也存进快照，删组后回看仍能看图
+function reviewQuestionSnapshot(q, kp) {
   if (!q || typeof q !== 'object') return null;
   const keys = ['id', 'type', 'originType', 'judge', 'multi', 'text', 'options', 'answer', 'explanation', 'knowledge', 'blanks', 'subs', 'parts', 'partsAnswers', 'lead', 'images', 'score', 'num', 'shared', 'kind'];
   const out = {};
@@ -282,6 +327,10 @@ function reviewQuestionSnapshot(q) {
     try { out[k] = JSON.parse(JSON.stringify(q[k])); }
     catch (e) { out[k] = q[k]; }
   });
+  if ((!out.images || !out.images.length) && kp && Array.isArray(kp.images) && kp.images.length) {
+    try { out.images = JSON.parse(JSON.stringify(kp.images)); }
+    catch (e) { out.images = kp.images; }
+  }
   return out;
 }
 

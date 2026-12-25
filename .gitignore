@@ -20,6 +20,7 @@ labels_check.txt
 # 构建产物（用 node build.mjs 生成，不重复提交）
 dist/
 _tmp_build/
+.tmp/
 node_modules/
 
 # 用户答题数据备份（含个人答题记录，不提交）

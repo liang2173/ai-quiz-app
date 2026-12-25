@@ -377,7 +377,7 @@ function buildJSONQuestion(it, idx, title, bindImage) {
   const allImgs = (imgs || []).slice();
   // 自带 base64 的图：直接进图片库，一个 JSON 就够，不用再选图
   (it.inlineImages || []).forEach((im, k) => {
-    const id = 'json:' + (title || 'inline') + ':inline' + (k + 1) + ':' + uid();
+    const id = im.imageId || ('json:' + (title || 'inline') + ':inline' + (k + 1) + ':' + uid());
     const nm = im.name || ('图' + (im.marker || k + 1));
     imageBank[id] = { dataUrl: im.dataUrl, name: nm };
     allImgs.push({ id, name: nm, marker: im.marker || (k + 1) });
@@ -471,7 +471,7 @@ function jsonKnowledgeGroupCount(items) {
 // 三个条件全过才放行（用真实题库对照过：AI 生成的遥感题库 / 学习通导出的周次作业）：
 //   1. 每道题只挂一个知识点出处（knowledge 是单个字符串，或只有一个元素的数组）
 //   2. 题型只用刷题支持的：单选（含判断）、多选、填空、简答（名词解释、论述等归简答）；
-//      共用选项、完型填空、带小问的主观题、带图题都不收
+//      共用选项、完型填空、带小问的主观题不收；带图题可收（刷题与练习引擎优先渲染题级 q.images）
 //   3. 按出处分组后，至少一半的知识点组包含两种以上受支持的题型（防"一堆单题知识点标签"）
 function jsonStudyEligibility(items, unsupportedCount) {
   const list = items || [];
@@ -505,7 +505,6 @@ function jsonStudyEligibility(items, unsupportedCount) {
   if (res.multiKnowledge) res.reasons.push(`有 ${res.multiKnowledge} 题同时挂了多个知识点`);
   if (res.badKinds.length) res.reasons.push('有刷题不收的题型：' + res.badKinds.join('、'));
   if (res.hasParts) res.reasons.push(`有 ${res.hasParts} 道带小问的主观题`);
-  if (res.hasImages) res.reasons.push(`有 ${res.hasImages} 道带图的题`);
   if (!res.groups) res.reasons.push('没有能按知识点分组的内容');
   else if (res.crossType * 2 < res.groups) res.reasons.push(`知识点不成套（${res.groups} 个知识点里只有 ${res.crossType} 个包含两种以上题型）`);
   res.ok = res.reasons.length === 0;
@@ -610,15 +609,59 @@ function jsonClearSelection() {
 async function jsonFilesChosen(ev) {
   const files = Array.from((ev && ev.target && ev.target.files) || []);
   if (!files.length) return;
+  const st = document.getElementById('jsonStatus');
+  if (st) st.textContent = '正在读取并压缩内嵌图片…';
   _jsonState.files = [];
   for (const f of files) {
     const base = f.name.replace(/\.[^.]+$/, '');
+    const rec = { name: f.name, base, fid: uid(), parsed: null };
     let parsed;
     try { parsed = parseQuestionJSON(await f.text()); }
     catch (e) { parsed = { ok: false, err: '读取失败：' + String(e && e.message || e) }; }
-    _jsonState.files.push({ name: f.name, base, parsed });
+    if (parsed && parsed.ok) {
+      try { await normalizeJsonInlineImages(parsed, rec.fid); } catch (e) {}
+    }
+    rec.parsed = parsed;
+    _jsonState.files.push(rec);
   }
+  if (st) st.textContent = '';
   renderJsonPreview();
+}
+
+// 把内嵌 base64 图片统一压到最长边 900px JPEG（与原图比 base64 不会越压越大，同一份 JSON 里同一张图只存一份 imageBank id）；
+// 无法解码的坏图从 inlineImages 移除并记入 it.badImages，由预览与导入拦截点名提示
+async function normalizeJsonInlineImages(parsed, fid) {
+  const cache = new Map();
+  const idByUrl = new Map();
+  let imgSeq = 0;
+  const compressOne = dataUrl => {
+    if (cache.has(dataUrl)) return cache.get(dataUrl);
+    const p = (async () => {
+      try {
+        const m = String(dataUrl).match(/^data:image\/[a-z0-9.+-]+;base64,([\s\S]+)$/i);
+        if (!m) return null;
+        const bin = atob(m[1].replace(/\s+/g, ''));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return await imageBytesToDataUrl(bytes, 'image/jpeg');
+      } catch (e) { return null; }
+    })();
+    cache.set(dataUrl, p);
+    return p;
+  };
+  for (const it of (parsed && parsed.items) || []) {
+    const list = Array.isArray(it.inlineImages) ? it.inlineImages : [];
+    const keep = [];
+    for (const im of list) {
+      const out = await compressOne(im.dataUrl);
+      if (!out) { it.badImages = (it.badImages || 0) + 1; continue; }
+      im.dataUrl = out;
+      if (!idByUrl.has(out)) idByUrl.set(out, 'json:' + (fid || 'inline') + ':inline' + (++imgSeq));
+      im.imageId = idByUrl.get(out);
+      keep.push(im);
+    }
+    it.inlineImages = keep;
+  }
 }
 
 async function jsonImagesChosen(ev) {
@@ -627,7 +670,8 @@ async function jsonImagesChosen(ev) {
   let ok = 0;
   let bad = 0;
   for (const f of files) {
-    const key = f.name.replace(/\.[^.]+$/, '').replace(/^.*[_\-]/, '');
+    // 用完整去后缀文件名做 key，不再砍掉前缀，避免两份 JSON 各自的 img1.png 互相覆盖
+    const key = f.name.replace(/\.[^.]+$/, '');
     try {
       const buf = await f.arrayBuffer();
       const dataUrl = await imageBytesToDataUrl(new Uint8Array(buf), imageMimeByName(f.name));
@@ -636,13 +680,46 @@ async function jsonImagesChosen(ev) {
     } catch (e) { bad++; }
   }
   const st = document.getElementById('jsonStatus');
-  if (st) st.textContent = `图片读入 ${ok} 张` + (bad ? `，${bad} 张读不了（格式不支持）` : '') + '。图片按文件名 imgN 配对题目里的 {img:N}。';
+  if (st) st.textContent = `旧版配图读入 ${ok} 张` + (bad ? `，${bad} 张读不了（格式不支持）` : '') + '。按文件名 imgN 或「文件名_imgN」与 {"img": N} 配对。';
   renderJsonPreview();
 }
 
 function jsonImageKey(fileBase, n) {
-  return _jsonState.images[fileBase + '_img' + n] ? fileBase + '_img' + n
-    : (_jsonState.images['img' + n] ? 'img' + n : '');
+  const raw = String(n == null ? '' : n).trim();
+  const ns = raw.replace(/^img/i, '');
+  const k1 = String(fileBase || '') + '_img' + ns;
+  const k2 = 'img' + ns;
+  const k3 = ns;
+  if (_jsonState.images[k1]) return k1;
+  if (_jsonState.images[k2]) return k2;
+  if (_jsonState.images[k3]) return k3;
+  return '';
+}
+
+// 返回这份解析结果里缺图的题目清单（纯函数，便于单测）：外部占位没配上图片、图片写的是链接/路径、内嵌图数据损坏
+function jsonMissingImageRows(parsed, hasExtImg) {
+  const out = [];
+  if (!parsed || !parsed.ok) return out;
+  (parsed.items || []).forEach(it => {
+    const parts = [];
+    const unpaired = (it.images || []).filter(n => !(hasExtImg && hasExtImg(n)));
+    if (unpaired.length) {
+      const looksLikeUrlOrPath = unpaired.some(v => /^(https?:|data:|blob:|\/|\\|[a-zA-Z]:\\)/i.test(String(v)) || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(String(v)));
+      if (looksLikeUrlOrPath) {
+        parts.push('有 ' + unpaired.length + ' 处图片写的是网址/本机路径/文件名，不是内嵌图片数据（如 ' + escapeJsonBrief(unpaired[0]) + '）');
+      } else {
+        parts.push('有 ' + unpaired.length + ' 处图片占位未配上图片文件（' + unpaired.map(n => 'img' + String(n).replace(/^img/i, '')).join('、') + '）');
+      }
+    }
+    if (it.badImages > 0) parts.push('有 ' + it.badImages + ' 张内嵌图片数据损坏、无法读取');
+    if (parts.length) out.push({ no: String(it.no || ''), label: '第 ' + String(it.no || '—') + ' 题', reasons: parts.join('；') });
+  });
+  return out;
+}
+
+function escapeJsonBrief(s) {
+  const t = String(s == null ? '' : s);
+  return t.length > 40 ? t.slice(0, 40) + '…' : t;
 }
 
 // 给 AI Agent 的出题提示词：没有 API Key 时，把它连同资料发给任意 Agent，按仓库里的 AGENTS.md 规范出 JSON
@@ -658,8 +735,9 @@ function agentPromptText() {
     '1. 只依据我给的内容出题；资料里找不到答案就留空，绝不编答案；老师批注、页码、标题、图注、记忆要点等提示语不是考点，不要为它们出题，也不要漏掉真正考点；',
     '2. 先列一份简短的考点清单（考点、出处章节/页码/原文句或录音时间点、依据、建议题型）给我确认，听不清或没覆盖到的标“待核对”；我确认后再出题，我说“直接出”就跳过这步；',
     '3. 每道题用 knowledge 字段标注出处，同一考点用完全相同的 knowledge 字符串，并尽量配齐 单选 / 填空 / 简答 三级题型（缺哪级就按已有题型出）；',
-    '4. 最后输出一个合法 JSON（放在代码块里），并提醒我保存为 .json 后在「导入 → 导入题库 JSON」里选文件导入；',
-    '5. 出完自己核对一遍：单选只有一个正确项、多选至少两个正确项、答案能对上选项原文、题型用词符合规范。',
+    '4. 带图题必须把图片直接内嵌进 JSON：题干 body 数组里写 {"img": "data:image/jpeg;base64,..."}（不要用 {"img": 1} 配外部图片文件，不要写网盘链接、本机路径或网络图片 URL）。如果你有运行代码/处理文件的能力，请把图片先压到最长边 900px、JPEG 格式再转 base64，最终直接交付一个自带图片的 .json 文件给我，并告诉我只需导入这一个文件；',
+    '5. 最后输出一个合法 JSON（放在代码块里；如果你能生成文件，优先直接给 .json 文件），并提醒我保存为 .json 后在「导入 → 导入题库 JSON」里选文件导入即可，不需要另外选图片；',
+    '6. 出完自己核对一遍：单选只有一个正确项、多选至少两个正确项、答案能对上选项原文、题型用词符合规范。',
     '',
     '我的资料如下：'
   ].join('\n');
@@ -702,8 +780,15 @@ function renderJsonPreview() {
     if (!p.ok) return `<div class="json-file-row"><strong>${escapeHtml(f.name)}</strong> · <span style="color:var(--danger);">${escapeHtml(p.err)}</span></div>`;
     const kinds = Object.keys(p.kinds).map(k => `${kindName[k] || k} ${p.kinds[k]}`).join('、');
     const needAns = p.items.filter(x => x.needsAnswer).length;
-    let missImg = 0;
-    p.items.forEach(it => (it.images || []).forEach(n => { if (!jsonImageKey(f.base, n)) missImg++; }));
+    const missRows = jsonMissingImageRows(p, n => !!jsonImageKey(f.base, n));
+    const missNames = missRows.slice(0, 20).map(r => '第 ' + (r.no || '?') + ' 题').join('、') + (missRows.length > 20 ? ` 等 ${missRows.length} 题` : '');
+    const missHtml = missRows.length ? `<div style="margin-top:6px;padding:8px 10px;border:1px solid var(--danger);border-radius:8px;background:rgba(220,38,38,.06);font-size:.8rem;color:var(--danger);line-height:1.65;">
+      <div><strong>⚠ 缺图拦截：${missRows.length} 道题缺图片，本次会拦住导入（题号：${escapeHtml(missNames)}）</strong></div>
+      <details style="margin-top:4px;"><summary style="cursor:pointer;">查看每题具体缺图原因</summary>
+        ${missRows.map(r => `<div>· ${escapeHtml(r.label)}：${escapeHtml(r.reasons)}</div>`).join('')}
+      </details>
+      <div style="margin-top:4px;color:var(--text-secondary);">处理办法：推荐重新生成时让 AI 把图片以 <code>{"img": "data:image/jpeg;base64,..."}</code> 直接写进 JSON；若是旧版 <code>{"img": N}</code> 文件，请在上方「支持的 JSON 格式」底部的「旧版兼容」里选好对应图片，预览不再提示缺图后就能正常导入。</div>
+    </div>` : '';
     const unsup = p.unsupported.length
       ? `<details style="margin-top:4px;"><summary style="font-size:.78rem;cursor:pointer;">暂不支持 ${p.unsupported.length} 题（点开看原因）</summary>` +
         p.unsupported.map(u => `<div style="font-size:.78rem;color:var(--text-muted);">第 ${escapeHtml(u.no)} 题 · ${escapeHtml(u.type || '无题型')} · ${escapeHtml(u.reason)}</div>`).join('') +
@@ -721,7 +806,7 @@ function renderJsonPreview() {
       <div style="font-size:.8rem;color:var(--text-secondary);">${escapeHtml(kinds || '—')}</div>
       <div style="font-size:.8rem;color:var(--text-secondary);">${routeLine}</div>
       ${needAns ? `<div style="font-size:.8rem;color:var(--warning);">待补答案 ${needAns} 题（导入后可在题库里补）</div>` : ''}
-      ${missImg ? `<div style="font-size:.8rem;color:var(--warning);">有 ${missImg} 张图没找到对应图片文件（题干里会缺图）</div>` : ''}
+      ${missHtml}
       ${unsup}
     </div>`;
   }).join('');
@@ -748,6 +833,25 @@ function renderJsonPreview() {
 function importJsonToBank(mode) {
   const files = _jsonState.files.filter(f => f.parsed.ok && f.parsed.items.length);
   if (!files.length) { toast('没有可导入的题目', 'error'); return; }
+  // 缺图硬拦截：只要有一份可导入文件存在缺图题，整次导入全部取消（不混入任何残题），并点名具体题号与原因
+  const missFiles = [];
+  files.forEach(f => {
+    const rows = jsonMissingImageRows(f.parsed, n => !!jsonImageKey(f.base, n));
+    if (rows.length) missFiles.push({ name: f.name, rows });
+  });
+  if (missFiles.length) {
+    const lines = ['本次导入已取消（一道题都没有写入）。', '', '原因：以下题库里有题目缺图片，直接导入会变成缺图残题：', ''];
+    missFiles.forEach(m => {
+      lines.push('📄 ' + m.name + '（共 ' + m.rows.length + ' 题缺图）');
+      m.rows.slice(0, 25).forEach(r => lines.push('  · ' + r.label + '：' + r.reasons));
+      if (m.rows.length > 25) lines.push('  · ……另有 ' + (m.rows.length - 25) + ' 题，详见页面预览里的缺图清单');
+      lines.push('');
+    });
+    lines.push('怎么处理：', '1）最省事：把资料发给 AI Agent 时用它直接输出【自带内嵌图片】的 JSON（题干里写 {"img": "data:image/jpeg;base64,..."}），拿到后重新选择 JSON 导入即可；', '2）如果这是以前生成的旧版文件（题干里只有 {"img": 1} 这样的数字占位）：点上方「支持的 JSON 格式（点开看）」→ 底部「旧版兼容」→ 选好对应的图片文件，预览里的红色缺图提示消失后再点导入。');
+    alert(lines.join('\n'));
+    toast('已拦住本次导入：有 ' + missFiles.reduce((s, m) => s + m.rows.length, 0) + ' 道题缺图片', 'error');
+    return;
+  }
   if (mode === 'study') {
     const bad = files.find(f => !jsonStudyEligibility(f.parsed.items, f.parsed.unsupported.length).ok);
     if (bad) {
@@ -767,9 +871,9 @@ function importJsonToBank(mode) {
         const key = jsonImageKey(f.base, n);
         if (!key) return;
         const rec = _jsonState.images[key];
-        const id = 'json:' + f.base + ':img' + n;
+        const id = 'json:' + (f.fid || f.base) + ':img' + String(n).replace(/^img/i, '');
         imageBank[id] = { dataUrl: rec.dataUrl, name: rec.name };
-        out.push({ id, name: rec.name, marker: n });
+        out.push({ id, name: rec.name, marker: String(n).replace(/^img/i, '') });
       });
       return out;
     };
@@ -978,6 +1082,8 @@ function examRowKpOf(r, fallbackKp) {
   if (r && r.kpId) {
     const hit = (proj().kps || []).find(k => k && k.id === r.kpId);
     if (hit) return hit;
+    // 行上写明了所属组但该组已不在题库：不回退到别的组，避免借用别组的配图
+    return (fallbackKp && fallbackKp.id === r.kpId) ? fallbackKp : null;
   }
   return fallbackKp || null;
 }
@@ -1139,6 +1245,7 @@ function examRowsHtml(res, opts) {
         <span style="font-size:.82rem;color:var(--text-muted);">/ ${fmtScore(r.sc.full)} 分</span>
       </div>` : '';
     const optsHtml = reviewChoiceOptionsHtml(q, r.a);
+    const qaBtn = o.allowQa ? `<div style="margin-top:8px;"><button class="btn btn-sm btn-ghost" onclick="openExamQaOverlay(${i})" title="按需调用 AI 精讲本题；这道题以前生成过解析会直接复用，不重复调用">🔍 深度解析</button></div>` : '';
     return `<div class="exam-row">
       <div class="exam-row-head">
         <span class="question-type-badge ${badgeClass(q.type, q)}">${escapeHtml(typeLabel)}</span>
@@ -1153,6 +1260,7 @@ function examRowsHtml(res, opts) {
       ${q.explanation ? `<div style="font-size:.85rem;color:var(--text-secondary);margin-top:4px;">解析：${escapeHtml(q.explanation)}</div>` : ''}
       ${q.knowledge ? `<div style="font-size:.8rem;color:var(--text-muted);margin-top:4px;">知识点：${escapeHtml(q.knowledge)}</div>` : ''}
       ${selfBtns}
+      ${qaBtn}
     </div>`;
   }).filter(Boolean).join('');
   return rowsHtml || (onlyBad ? '<p style="color:var(--text-muted);padding:16px 0;">这一次没有做错或没全对的题。</p>' : '');
@@ -1183,7 +1291,14 @@ function startExam(kpId) {
   if (!kp) return;
   const list = drillAllQuestions(kp).filter(x => !x.q.needsAnswer);
   if (!list.length) { toast('这组没有能判分的题（可能都待补答案）', 'error'); return; }
-  if (examIsActive() && !confirm('当前有一场考试还没交卷，开始新考试会放弃它。是否继续？')) return;
+  if (examIsActive()) {
+    const inPaper = typeof examActiveHasPaper === 'function' && examActiveHasPaper();
+    const msg = inPaper
+      ? '当前随机卷还没交卷。开始新考试会先暂存本卷草稿并结束当前作答，是否继续？'
+      : '当前模拟考试还没交卷。开始新考试会退出本次考试，作答不会保留，是否继续？';
+    if (!confirm(msg)) return;
+  }
+  if (typeof examStashActivePaper === 'function') examStashActivePaper();
   if (examState && examState.timer) clearInterval(examState.timer);
   if (drillState && drillHasProgress(drillState)) drillSaveProgress();   // 去考试前把练习进度留住
   drillState = null;
@@ -1219,6 +1334,7 @@ function showExamResultCard() {
 }
 
 function exitExam() {
+  closeExamQaOverlay(false);
   const st = examState;
   if (st && st.paper && !st.submitted) {
     try { if (document.getElementById('examBody')) examSaveInput(); } catch (e) {}
@@ -1250,6 +1366,84 @@ function examElapsedMs(st, now) {
   if (st.submitted || !st.startedAt) return base;
   const t = now === undefined ? Date.now() : now;
   return base + Math.max(0, t - st.startedAt);
+}
+
+// 暂停计时：把当前这段用时并入 elapsedMs，startedAt 置 0 表示当前没在计时段内
+function examPauseTimer(st, now) {
+  if (!st || st.submitted) return;
+  if (st.startedAt) st.elapsedMs = examElapsedMs(st, now);
+  st.startedAt = 0;
+}
+
+function examResumeTimer(st, now) {
+  if (!st || st.submitted || st.startedAt) return;
+  st.startedAt = now === undefined ? Date.now() : now;
+}
+
+function pauseExamClock() {
+  const st = examState;
+  if (!st || st.submitted) return;
+  examPauseTimer(st);
+  if (st.timer) { clearInterval(st.timer); st.timer = null; }
+}
+
+function resumeExamClock() {
+  const st = examState;
+  if (!st || st.submitted || !examIsActive()) return;
+  examResumeTimer(st);
+  if (!st.timer) st.timer = setInterval(examTick, 1000);
+}
+
+// 当前是否正停留在考试卷面上（其他标签页、弹层遮挡都不算在卷面）
+function examOnScreen() {
+  if (typeof document === 'undefined') return false;
+  const tabBtn = document.querySelector('.tab-btn.active');
+  if (!tabBtn || tabBtn.dataset.tab !== 'drill') return false;
+  const view = document.getElementById('view-drill');
+  const card = document.getElementById('examCard');
+  if (!view || view.style.display === 'none' || !card || card.style.display === 'none') return false;
+  return examIsActive();
+}
+
+// 把正在答的随机卷存成草稿（不动 examState，调用方决定后续是退出还是继续）
+function examStashActivePaper() {
+  const st = examState;
+  if (!st || !st.paper || st.submitted || st.result) return false;
+  try { if (document.getElementById('examBody')) examSaveInput(); } catch (e) {}
+  if (typeof paperSaveDraft === 'function') paperSaveDraft();
+  return true;
+}
+
+// 离开卷面（切标签页/页面隐藏）：保存输入、暂停计时、随机卷存草稿
+function leaveExamView() {
+  const st = examState;
+  if (!st || st.submitted) return;
+  try { if (document.getElementById('examBody')) examSaveInput(); } catch (e) {}
+  pauseExamClock();
+  if (st.paper && typeof paperSaveDraft === 'function') paperSaveDraft();
+}
+
+// 回到练习页：还在考的接着计时显示卷面，已交卷的显示结果页
+function returnExamView() {
+  const st = examState;
+  if (!st) return false;
+  if (st.submitted || st.result) {
+    showExamResultCard();
+    renderExamResult();
+    return true;
+  }
+  resumeExamClock();
+  showExamCard();
+  renderExamQuestion();
+  return true;
+}
+
+// 当前这场考试有没有用到某个知识点/练习组（随机卷每题各属一组）
+function examUsesKp(kpId) {
+  const st = examState;
+  if (!st || !kpId) return false;
+  if (st.kpId === kpId) return true;
+  return (st.list || []).some(x => x && x.kpId === kpId);
 }
 
 // 计时：不限时正着数；设了总时长就倒数，到点自动交卷
@@ -1296,6 +1490,12 @@ function examTopBarInfo() {
   };
 }
 function renderExamTopBar() {
+  // 只有停留在练习页卷面上时才把顶栏让给考试；切去别的页不残留考试计时
+  const view = document.getElementById('view-drill');
+  const card = document.getElementById('examCard');
+  if (!view || view.style.display === 'none' || !card || card.style.display === 'none') return false;
+  const tabBtn = document.querySelector('.tab-btn.active');
+  if (tabBtn && tabBtn.dataset && tabBtn.dataset.tab !== 'drill') return false;
   const info = examTopBarInfo();
   if (!info) return false;
   const setText = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
@@ -1337,7 +1537,7 @@ function renderExamQuestion() {
       <span class="exam-head-btns" style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center;">
         ${st.paper ? `<button class="btn btn-sm btn-ghost" onclick="paperPrintWindow(false)" title="按这份卷子的题序和选项顺序打印空白卷，可用纸笔作答">🖨 打印空白卷</button>` : ''}
         <button class="btn btn-sm btn-primary" onclick="examSubmit()">交卷</button>
-        <button class="btn btn-sm btn-ghost" onclick="exitExam()">${st.paper ? '暂存并退出' : '退出（不交卷）'}</button>
+        <button class="btn btn-sm btn-ghost" onclick="exitExam()" title="${st.paper ? '保存草稿并返回列表，之后可从「卷子记录」继续作答（计时暂停）' : '退出本次模拟考试并返回列表（未交卷作答不保留）'}">${st.paper ? '暂存并退出' : '退出（不交卷）'}</button>
       </span>
     </div>`;
 
@@ -1554,7 +1754,7 @@ function pushExamHistory(kp, res) {
   if (!kp.examSnaps || typeof kp.examSnaps !== 'object' || Array.isArray(kp.examSnaps)) kp.examSnaps = {};
   (res.rows || []).forEach(r => {
     if (r.q && r.q.id && !kp.examSnaps[r.q.id]) {
-      const snap = reviewQuestionSnapshot(r.q);
+      const snap = reviewQuestionSnapshot(r.q, kp);
       if (snap) kp.examSnaps[r.q.id] = snap;
     }
   });
@@ -1606,7 +1806,7 @@ function renderExamResult() {
     return t === 'wrong' || t === 'partial';
   }).length;
 
-  const rowsHtml = examRowsHtml(res, { editable: true, kp });
+  const rowsHtml = examRowsHtml(res, { editable: true, kp, allowQa: true });
 
   const hist = (!isPaper && kp ? (kp.examHistory || []) : []).slice(-10).reverse().map(h => {
     const when = examDateTime(h.at);
@@ -1637,17 +1837,16 @@ function renderExamResult() {
         ? `<button class="btn btn-primary" onclick="paperAgain()">🎲 再抽一份</button>
            <button class="btn btn-ghost" onclick="exitExam()">返回列表</button>
            ${badCount ? `<button class="btn" onclick="paperRetry(${jsStr(st.paper.id)}, true)">🎯 只重做错的（${badCount} 题）</button>` : ''}`
-        : `<button class="btn btn-primary" onclick="startExam(${jsStr(kp.id)})">🔁 再做一遍</button>
+        : `${kp ? `<button class="btn btn-primary" onclick="startExam(${jsStr(kp.id)})">🔁 再做一遍</button>` : ''}
            <button class="btn btn-ghost" onclick="exitExam()">返回列表</button>
-           <button class="btn btn-ghost" onclick="startDrill(${jsStr(kp.id)},'weak')">🎯 去练没全对的</button>`}
+           ${kp ? `<button class="btn btn-ghost" onclick="startDrill(${jsStr(kp.id)},'weak')">🎯 去练没全对的</button>` : ''}`}
       <button class="btn btn-ghost" onclick="paperPrintWindow(false)" title="按这份卷子的题序和选项顺序打印空白卷">🖨 打印空白卷</button>
       <button class="btn btn-ghost" onclick="paperPrintWindow(true)" title="卷子后面另起一页附参考答案与解析">🖨 打印答案版</button>
     </div>
-    <h4 style="margin:6px 0;">逐题解析</h4>
-    ${rowsHtml}
+    <h4 style="margin:6px 0;">逐题解析 <span style="font-weight:400;font-size:.78rem;color:var(--text-muted);">· 点每题下方「🔍 深度解析」可让 AI 精讲；同题以前生成过会直接显示，不再重复调用</span></h4>  ${rowsHtml}
     ${isPaper
       ? `<p style="font-size:.85rem;color:var(--text-muted);margin-top:14px;">这份卷子的本次作答已存进「🎲 卷子记录」，之后可以回看答卷、重做整卷或只重做错的。</p>`
-      : `<h4 style="margin:14px 0 6px;">成绩历史（最近 ${Math.min(10, (kp.examHistory || []).length)} 次）</h4>
+      : `<h4 style="margin:14px 0 6px;">成绩历史（最近 ${Math.min(10, ((kp && kp.examHistory) || []).length)} 次）</h4>
          ${hist || '<p style="font-size:.85rem;color:var(--text-muted);">还没有历史记录</p>'}`}`;
 }
 
@@ -1670,7 +1869,74 @@ function openAttemptReview(attempt, snaps, info) {
   renderAttemptReviewOverlay();
 }
 
+// 考试结果页/答卷回顾里深度解析用哪份题对象（纯函数，便于单测）：
+// 题库原题还在且内容与这份卷面一致 → 用原题（共享刷题/练习已生成的解析，新生成的也写回原题）；
+// 原题已改或已删 → 用这份记录的持久快照对象（解析存在快照里，不污染新题也不丢）
+function resolveExamQaQuestion(hitQ, snapQ, snapObj) {
+  if (hitQ && (!snapQ || (typeof qaFingerprint !== 'function' || qaFingerprint(hitQ) === qaFingerprint(snapQ)))) return hitQ;
+  if (snapObj) return snapObj;
+  return hitQ || snapQ || null;
+}
+
+function examQaSnapObjForRow(r, fromReview) {
+  if (!r || !r.q) return null;
+  const qid = r.q.id;
+  if (fromReview) return (examReviewState && examReviewState.snaps) ? (examReviewState.snaps[qid] || null) : null;
+  const st = examState;
+  if (!st) return null;
+  if (st.paper) {
+    const rec = (proj().papers || []).find(x => x && x.id === st.paper.id);
+    return rec && rec.snaps ? (rec.snaps[qid] || null) : null;
+  }
+  const kp = proj().kps.find(k => k && k.id === (r.kpId || st.kpId));
+  return kp && kp.examSnaps ? (kp.examSnaps[qid] || null) : null;
+}
+
+function openExamQaOverlay(rowIdx) {
+  const fromReview = !!examReviewState;
+  const res = fromReview ? examReviewState.res : (examState && examState.result);
+  const r = res && res.rows && res.rows[rowIdx];
+  if (!r || !r.q) { toast('这道题的题目快照缺失，无法解析', 'info'); return; }
+  const hit = (typeof paperFindQuestion === 'function') ? paperFindQuestion(r.q.id) : null;
+  const targetQ = resolveExamQaQuestion(hit && hit.q, r.q, examQaSnapObjForRow(r, fromReview));
+  if (!targetQ) { toast('找不到这道题的内容，无法解析', 'info'); return; }
+
+  const prevQ = (typeof qaCurQ !== 'undefined') ? qaCurQ : null;
+  const prevHostId = (typeof qaCurHostId !== 'undefined') ? qaCurHostId : 'drillBody';
+  const prevHost = document.getElementById(prevHostId);
+  const prevHadBar = !!(prevHost && prevHost.querySelector('#qaBar'));
+  closeExamQaOverlay(false);
+
+  const ov = document.createElement('div');
+  ov.id = 'examQaOverlay';
+  ov.className = 'qv-overlay';
+  ov.innerHTML = `<div class="qv-card exam-review-card" role="dialog" aria-label="单题深度解析" style="max-width:760px;">
+    <div class="exam-review-head">
+      <h3 style="margin:0;font-size:1rem;">🔍 深度解析 · 第 ${rowIdx + 1} 题</h3>
+      <button class="btn btn-sm" onclick="closeExamQaOverlay()">✕ 关闭</button>
+    </div>
+    <div class="exam-review-body">
+      <div class="question-text" style="margin-bottom:10px;">${escapeHtml(targetQ.text || '（无题干）')}</div>
+      <div data-qa-host id="examQaHost"></div>
+    </div>
+  </div>`;
+  ov._prevQa = { q: prevQ, hostId: prevHostId, hadBar: prevHadBar };
+  ov.onclick = function (e) { if (e.target === ov) closeExamQaOverlay(); };
+  document.body.appendChild(ov);
+  if (typeof qaMount === 'function') qaMount(targetQ, 'examQaHost');
+}
+
+function closeExamQaOverlay(restore) {
+  const old = document.getElementById('examQaOverlay');
+  const prev = old && old._prevQa;
+  if (old) old.remove();
+  if (restore === false) return;
+  if (typeof qaClearHosts === 'function') qaClearHosts();
+  if (prev && prev.hadBar && prev.q && typeof qaMount === 'function') qaMount(prev.q, prev.hostId);
+}
+
 function closeAttemptReview() {
+  closeExamQaOverlay(false);
   examReviewState = null;
   const ov = document.getElementById('examReviewOverlay');
   if (ov) ov.remove();
@@ -1708,7 +1974,7 @@ function renderAttemptReviewOverlay() {
         <button class="btn btn-sm" onclick="closeAttemptReview()">✕ 关闭</button>
       </div>
     </div>
-    <div class="exam-review-body">${examRowsHtml(st.res, { editable: false, kp: info.kp || null, onlyBad: st.onlyBad })}</div>
+    <div class="exam-review-body">${examRowsHtml(st.res, { editable: false, kp: info.kp || null, onlyBad: st.onlyBad, allowQa: true })}</div>
   </div>`;
 }
 
@@ -1817,4 +2083,22 @@ function examSelfCustom(qId) {
   const y = window.scrollY;
   renderExamResult();
   window.scrollTo(0, y);
+}
+
+// 切到后台/最小化时暂停计时（兑现“离开卷面不计时”）；回到卷面才恢复，切去了别的标签页不自动恢复
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('visibilitychange', function () {
+    if (typeof examIsActive !== 'function' || !examIsActive()) return;
+    if (document.visibilityState === 'hidden') {
+      leaveExamView();
+    } else if (examOnScreen()) {
+      resumeExamClock();
+    }
+  });
+  window.addEventListener('pagehide', function () {
+    if (typeof examIsActive === 'function' && examIsActive()) pauseExamClock();
+  });
+  window.addEventListener('pageshow', function () {
+    if (typeof examIsActive === 'function' && examIsActive() && examOnScreen()) resumeExamClock();
+  });
 }

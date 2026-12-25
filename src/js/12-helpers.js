@@ -69,7 +69,8 @@ function switchTab(name) {
   const activeTab = document.querySelector('.tab-btn.active');
   if (activeTab && activeTab.dataset.tab === 'drill' && name !== 'drill' &&
       typeof examIsActive === 'function' && examIsActive()) {
-    if (!confirm('当前考试还没交卷。离开练习页后计时会继续，已答内容会保留，之后可以从「练习」页回来继续。确定离开吗？')) return;
+    if (!confirm('当前考试还没交卷。离开练习页会暂停计时并保留已答内容，回到「练习」页可继续。确定离开吗？')) return;
+    if (typeof leaveExamView === 'function') leaveExamView();
   }
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
   document.querySelector(`[data-tab="${name}"]`).classList.add('active');
@@ -78,9 +79,11 @@ function switchTab(name) {
   if (name === 'bank') renderBank();
   if (name === 'study') renderStudy();
   if (name === 'drill') {
-    // 切到练习页：正在模拟作业就回到卷面，正在练习就回到题目，否则显示练习组列表
-    if (examState && examKp()) {
-      if (examState.submitted) showExamResultCard();
+    // 切到练习页：有未交卷或刚交卷的考试就回到卷面/结果页，正在练习就回到题目，否则显示练习组列表
+    const hasExam = !!examState && (examIsActive() || !!examState.submitted || !!examState.result);
+    if (hasExam) {
+      if (typeof returnExamView === 'function') returnExamView();
+      else if (examState.submitted) showExamResultCard();
       else { showExamCard(); renderExamQuestion(); }
     }
     else if (drillState && (typeof drillSourceOk === 'function' ? drillSourceOk() : drillKp())) { if (drillState.finished) showDrillDone(); else { showDrillCard(); renderDrillQuestion(); } }

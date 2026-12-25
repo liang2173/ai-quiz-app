@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#4f46e5">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" href="icon-192.png">
-<title>刷题助手 — 沉浸式记忆刷题系统</title>
+<title>AI 智记 — 沉浸式记忆刷题系统</title>
 <style>
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 :root {
@@ -288,7 +288,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* Toast */
-.toast-container { position: fixed; top: 72px; right: 16px; z-index: 999; display: flex; flex-direction: column; gap: 8px; }
+.toast-container { position: fixed; top: 72px; right: 16px; z-index: 1200; display: flex; flex-direction: column; gap: 8px; }
 .toast { padding: 12px 20px; border-radius: var(--radius-sm); font-size: .9rem; font-weight: 500; box-shadow: var(--shadow-md); animation: toastIn .3s ease; max-width: 360px; }
 .toast.success { background: var(--success); color: #fff; }
 .toast.error { background: var(--danger); color: #fff; }
@@ -515,7 +515,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
 <!-- Top Bar -->
 <div class="topbar">
   <div class="topbar-left">
-    <span class="topbar-logo">🧠 刷题助手</span>
+    <span class="topbar-logo">🧠 AI 智记</span>
     <select id="projectSelect" class="project-select" onchange="switchProject(this.value)" title="切换项目"></select>
   </div>
   <div class="topbar-center">
@@ -554,7 +554,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
   <div class="mode-subtabs" id="wrongbookSubtabs" style="display:none;">
     <button class="mode-subtab active" data-sub="active" onclick="setWrongbookSub('active')">待攻克</button>
     <button class="mode-subtab" data-sub="mastered" onclick="setWrongbookSub('mastered')">已攻克</button>
-    <button class="mode-subtab" style="margin-left:8px;font-weight:400;opacity:.7;" onclick="printWrongbook()">🖨 打印错题本</button>
+    <button class="mode-subtab" style="margin-left:8px;font-weight:400;opacity:.7;" onclick="printWrongbook()" title="打印错题本内知识点的题目（附参考答案与解析，带图题会带上图片）">🖨 打印错题本</button>
   </div>
   <!-- Understand-only list -->
   <div class="card" id="understandList" style="display:none;margin-bottom:16px;">
@@ -586,11 +586,11 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
       <div class="qp-understand-wrap" id="qpUnderstandWrap" style="display:none;">
         <div class="qp-icon-wrap">
           <button class="qp-understand-btn" id="qpUnderstandBtn" onclick="toggleUnderstandOnly()">!</button>
-          <span class="qp-icon-tip" id="qpUnderstandTip">标记为了解型</span>
+          <span class="qp-icon-tip" id="qpUnderstandTip">跳过简答（选择题上为跳过本知识点简答）</span>
         </div>
         <div class="qp-icon-wrap">
           <button class="qp-star-btn" id="qpStarBtn" onclick="toggleWrongBook()">☆</button>
-          <span class="qp-icon-tip" id="qpStarTip">加入错题本</span>
+          <span class="qp-icon-tip" id="qpStarTip">本知识点加入错题本</span>
         </div>
       </div>
     </div>
@@ -782,23 +782,26 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
       <summary style="font-size:.82rem;cursor:pointer;color:var(--text-secondary);">支持的 JSON 格式（点开看）</summary>
       <div style="font-size:.8rem;color:var(--text-muted);line-height:1.7;margin-top:6px;">
         顶层是题目数组，或带 <code>questions</code> / <code>items</code> / <code>data</code> 字段。每道题：<br>
-        <code>no</code> 题号 · <code>type</code> 题型 · <code>score</code> 分值 · <code>body</code> 题干（字符串数组，图片写成 <code>{"img": 1}</code>）· <code>options</code> 选项 · <code>subquestions</code> 共用选项题的小题 · <code>answer</code> 答案 · <code>analysis</code> 解析 · <code>knowledge</code> 知识点及出处（相同字符串归为一个知识点，建议同一考点配齐单选 / 填空 / 简答）<br>
-        认得的题型：单选、多选、填空、共用选项、简答、名词解释、案例分析、组合题、资料题、计算题、完型填空（含每空带一组选项的题组式完型填空）。
+        <code>no</code> 题号 · <code>type</code> 题型 · <code>score</code> 分值 · <code>body</code> 题干（字符串数组；带图题的图写成 <code>{"img": "data:image/jpeg;base64,..."}</code> 内嵌在题干里）· <code>options</code> 选项 · <code>subquestions</code> 共用选项题的小题 · <code>answer</code> 答案 · <code>analysis</code> 解析 · <code>knowledge</code> 知识点及出处（相同字符串归为一个知识点，建议同一考点配齐单选 / 填空 / 简答）<br>
+        认得的题型：单选、多选、填空、共用选项、简答、名词解释、案例分析、组合题、资料题、计算题、完型填空（含每空带一组选项的题组式完型填空）。<br>
+        带图题说明：推荐让 AI Agent 直接把图片以 <code>{"img": "data:image/jpeg;base64,..."}</code> 内嵌进 JSON，交付<b>一个</b> <code>.json</code> 文件。选好 JSON 直接导入即可，程序会自动把内嵌图压缩到最长边 900px；若图片数据损坏或还是未配图占位，会在预览里点名具体题号并拦住本次导入，不会生成缺图残题。
+        <details style="margin-top:8px;">
+          <summary style="font-size:.8rem;cursor:pointer;color:var(--text-muted);">旧版兼容：JSON 里写的是 {"img": 1} 数字占位（图片没内嵌在 JSON 里）——点开手动配图</summary>
+          <div style="margin-top:6px;font-size:.8rem;color:var(--text-secondary);">
+            只有以前生成的、图片在外部的旧题库才需要这一步。图片命名支持 <code>imgN</code>（如 <code>img1.png</code>）或 <code>JSON文件名_imgN</code>（如 <code>第1章_img1.png</code>），与题干里的 <code>{"img": N}</code> 配对；同名前缀可避免多份文件互相串图。新出题请直接让 AI 输出内嵌图 JSON，不用这一步。<br>
+            <label class="btn btn-sm btn-ghost" style="cursor:pointer;margin-top:8px;">选择旧版配图（可多选）<input type="file" id="jsonImgInput" accept="image/*" multiple style="display:none;" onchange="jsonImagesChosen(event)"></label>
+          </div>
+        </details>
       </div>
     </details>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
-      <label class="btn btn-sm" style="cursor:pointer;">
+      <label class="btn btn-sm" style="cursor:pointer;" title="选择 AI Agent 生成的题库 .json 文件（可多选）；带图题的图片已内嵌在 JSON 里，直接导入即可">
         选择 JSON（可多选）
         <input type="file" id="jsonFileInput" accept=".json,application/json" multiple style="display:none;" onchange="jsonFilesChosen(event)">
       </label>
-      <label class="btn btn-sm btn-ghost" style="cursor:pointer;">
-        选图片（可选，可多选）
-        <input type="file" id="jsonImgInput" accept="image/*" multiple style="display:none;" onchange="jsonImagesChosen(event)">
-      </label>
-      <button class="btn btn-sm btn-ghost" onclick="copyAgentPrompt()" title="复制一段出题提示词，连同讲义/作业发给豆包、Codex 等 AI Agent，让它按标准格式出题，不用填 API Key">📋 复制 AI 出题提示词</button>
-      <span style="font-size:.78rem;color:var(--text-muted);">图片按文件名 <code>imgN</code> 对上题干里的 <code>{"img": N}</code></span>
+      <button class="btn btn-sm btn-ghost" onclick="copyAgentPrompt()" title="复制一段出题提示词（含内嵌图片要求），连同讲义/作业发给豆包、Codex 等 AI Agent，让它直接产出带图也自带的单个 JSON">📋 复制 AI 出题提示词</button>
     </div>
-    <div style="font-size:.78rem;color:var(--text-muted);margin-bottom:8px;">没有 API Key？点「📋 复制 AI 出题提示词」，连同资料（课堂录音/转写稿、划记 PDF、讲义、作业）发给任意 AI Agent；也可以直接把仓库链接丢给它，它会读里面的 SKILL.md / AGENTS.md。Agent 会先列带出处的考点清单，你删改确认后再出 JSON。拿到 JSON 后回来导入。</div>
+    <div style="font-size:.78rem;color:var(--text-muted);margin-bottom:8px;">没有 API Key？点「📋 复制 AI 出题提示词」，连同资料（课堂录音/转写稿、划记 PDF、讲义、作业）发给任意 AI Agent。带图题让 Agent 直接把图片内嵌进 JSON，拿到一个 <code>.json</code> 文件回来选上就导入；若文件里图片缺失会点名具体题号并拦住导入。</div>
     <div id="jsonStatus" style="margin-bottom:8px;font-size:.82rem;color:var(--text-secondary);"></div>
     <div id="jsonPreview"></div>
   </div>
@@ -829,9 +832,9 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
       <h3 id="kpListTitle">知识点列表</h3>
       <div style="display:flex;gap:8px;">
-        <button class="btn btn-sm btn-ghost" onclick="exportCurrentProject()">导出本项目</button>
-        <button class="btn btn-sm btn-ghost" onclick="exportData()">导出全部</button>
-        <button class="btn btn-sm btn-danger" onclick="clearAll()">清空本项目</button>
+        <button class="btn btn-sm btn-ghost" onclick="exportCurrentProject()" title="把当前项目导出为 JSON，含题目、图片、进度与卷子/草稿记录">导出本项目</button>
+        <button class="btn btn-sm btn-ghost" onclick="exportData()" title="把全部项目连同图片库导出为完整备份 JSON">导出全部</button>
+        <button class="btn btn-sm btn-danger" onclick="clearAll()" title="清空当前项目的题库、收藏夹、练习与模考记录、已交卷记录、草稿和练习存档（会先确认）">清空本项目</button>
       </div>
     </div>
     <div class="kp-list" id="kpList">
@@ -960,12 +963,12 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
   <div class="card">
     <h3 style="margin-bottom:16px;">数据管理</h3>
     <div class="btn-row">
-      <button class="btn btn-primary" onclick="exportCurrentProject()">导出当前项目 (JSON)</button>
-      <button class="btn btn-ghost" onclick="exportData()">导出全部项目 (JSON)</button>
-      <button class="btn btn-ghost" onclick="document.getElementById('importFileInput').click()">导入题库 (JSON)</button>
-      <button class="btn btn-ghost" onclick="exportProgressCard(false)">导出进度卡（仅进度）</button>
+      <button class="btn btn-primary" onclick="exportCurrentProject()" title="把当前项目导出为 JSON，含题目、图片、进度与卷子/草稿记录">导出当前项目 (JSON)</button>
+      <button class="btn btn-ghost" onclick="exportData()" title="把全部项目连同图片库导出为完整备份 JSON">导出全部项目 (JSON)</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('importFileInput').click()" title="导入 AI 题库、项目备份或进度卡 JSON；合并时同名知识点逐条取优">导入题库 (JSON)</button>
+      <button class="btn btn-ghost" onclick="exportProgressCard(false)" title="只导出各知识点的刷题进度（不含题目），用于电脑/平板之间合并同步进度">导出进度卡（仅进度）</button>
       <input type="file" id="importFileInput" accept=".json" style="display:none;" onchange="importData(event)">
-      <button class="btn btn-danger" onclick="clearAll()">清空当前项目数据</button>
+      <button class="btn btn-danger" onclick="clearAll()" title="清空当前项目的题库、收藏夹、练习与模考记录、已交卷记录、草稿和练习存档（会先确认）">清空当前项目数据</button>
     </div>
   </div>
 </div>
@@ -1076,6 +1079,50 @@ function kpImageIds(kp) {
 function projectImageIds(p) {
   const ids = new Set();
   ((p && p.kps) || []).forEach(kp => kpImageIds(kp).forEach(id => ids.add(id)));
+  return ids;
+}
+
+// 题目快照（答卷回看/随机卷记录里存的精简题）引用的图片 id
+function snapshotImageIds(snap) {
+  const ids = new Set();
+  if (snap && Array.isArray(snap.images)) {
+    snap.images.forEach(im => { if (im && im.id) ids.add(String(im.id)); });
+  }
+  return ids;
+}
+
+// 一组题目快照表（{ qid: snap }）里引用的全部图片 id
+function snapsMapImageIds(snaps) {
+  const ids = new Set();
+  if (!snaps || typeof snaps !== 'object') return ids;
+  Object.keys(snaps).forEach(k => snapshotImageIds(snaps[k]).forEach(id => ids.add(id)));
+  return ids;
+}
+
+// 项目内所有仍被保留的数据（题目、组级图、模考快照、卷子记录快照、草稿快照）引用的图片 id
+// 删除/清空回收图片时用它判断“还有没有用”，避免删掉后历史答卷里的图裂开
+function projectRetainedImageIds(p) {
+  const ids = projectImageIds(p);
+  ((p && p.kps) || []).forEach(kp => {
+    snapsMapImageIds(kp && kp.examSnaps).forEach(id => ids.add(id));
+  });
+  ((p && p.papers) || []).forEach(rec => snapsMapImageIds(rec && rec.snaps).forEach(id => ids.add(id)));
+  const drafts = ((p && p.paperDrafts) || []).concat(p && p.paperDraft ? [p.paperDraft] : []);
+  drafts.forEach(d => snapsMapImageIds(d && d.snaps).forEach(id => ids.add(id)));
+  return ids;
+}
+
+// 某项目里“除了被删知识点 kpId 以外的题库条目外”仍保留的图片引用
+function retainedImageIdsExcludingKp(p, excludeKpId) {
+  const ids = new Set();
+  ((p && p.kps) || []).forEach(kp => {
+    if (!kp || kp.id === excludeKpId) return;
+    kpImageIds(kp).forEach(id => ids.add(id));
+    snapsMapImageIds(kp.examSnaps).forEach(id => ids.add(id));
+  });
+  ((p && p.papers) || []).forEach(rec => snapsMapImageIds(rec && rec.snaps).forEach(id => ids.add(id)));
+  const drafts = ((p && p.paperDrafts) || []).concat(p && p.paperDraft ? [p.paperDraft] : []);
+  drafts.forEach(d => snapsMapImageIds(d && d.snaps).forEach(id => ids.add(id)));
   return ids;
 }
 
@@ -1260,7 +1307,8 @@ function clozeChoiceDisplay(q, sep) {
 }
 
 // 历史答卷只存一份精简的题目快照，避免后续改题库后旧记录对不上
-function reviewQuestionSnapshot(q) {
+// 若题目本身没绑图而所属练习组/知识点有组级图，把组级图也存进快照，删组后回看仍能看图
+function reviewQuestionSnapshot(q, kp) {
   if (!q || typeof q !== 'object') return null;
   const keys = ['id', 'type', 'originType', 'judge', 'multi', 'text', 'options', 'answer', 'explanation', 'knowledge', 'blanks', 'subs', 'parts', 'partsAnswers', 'lead', 'images', 'score', 'num', 'shared', 'kind'];
   const out = {};
@@ -1269,6 +1317,10 @@ function reviewQuestionSnapshot(q) {
     try { out[k] = JSON.parse(JSON.stringify(q[k])); }
     catch (e) { out[k] = q[k]; }
   });
+  if ((!out.images || !out.images.length) && kp && Array.isArray(kp.images) && kp.images.length) {
+    try { out.images = JSON.parse(JSON.stringify(kp.images)); }
+    catch (e) { out.images = kp.images; }
+  }
   return out;
 }
 
@@ -3772,7 +3824,7 @@ function renderEmptyState() {
     guide.innerHTML = steps.map((s, i) => '<div style="margin-bottom:6px;">' + (i + 1) + '、' + s + '</div>').join('');
     guide.style.display = '';
     if (icon) icon.textContent = '🚀';
-    if (title) title.textContent = '欢迎使用 AI 刷题助手';
+    if (title) title.textContent = '欢迎使用 AI 智记';
     if (desc) desc.textContent = '只需三步，AI 帮你生成定制化记忆题目';
   } else {
     guide.style.display = 'none';
@@ -4087,7 +4139,9 @@ function renderQuestionImages() {
   const box = document.getElementById('qImages');
   if (!box) return;
   const kp = data.currentKP;
-  const imgs = (kp && kp.images) || [];
+  const q = data.currentQuestion;
+  // 题级配图优先（JSON 导入的每题配图挂在 q.images 上），没有才回退组级配图（AI 按段落出题挂在 kp.images）
+  const imgs = (q && Array.isArray(q.images) && q.images.length) ? q.images : ((kp && kp.images) || []);
   const parts = [];
   imgs.forEach(im => {
     const rec = imageBank[im.id];
@@ -4448,12 +4502,12 @@ function deleteProject(id) {
   const p = data.projects.find(p => p.id === id);
   if (!p) return;
   if (!confirm(`确定删除项目"${p.name}"及其所有题目？此操作不可恢复！`)) return;
-  // 回收这个项目独占的图片
-  const removedImgs = projectImageIds(p);
+  // 回收这个项目独占的图片（含历史答卷/卷子快照引用的图；其他项目快照还在引用的保留）
+  const removedImgs = projectRetainedImageIds(p);
   const stillUsed = new Set();
   data.projects.forEach(other => {
     if (other.id === id) return;
-    projectImageIds(other).forEach(imgId => stillUsed.add(imgId));
+    projectRetainedImageIds(other).forEach(imgId => stillUsed.add(imgId));
   });
   let cleaned = 0;
   removedImgs.forEach(imgId => {
@@ -4461,14 +4515,37 @@ function deleteProject(id) {
     if (imageBank[imgId]) { delete imageBank[imgId]; cleaned++; }
   });
   if (cleaned) saveImageBank();
+  const wasActive = data.activeProjectId === id;
+  if (wasActive && typeof examState !== 'undefined' && examState) {
+    if (examState.timer) clearInterval(examState.timer);
+    examState = null;
+  }
+  if (wasActive && typeof paperDraftTimer !== 'undefined' && paperDraftTimer) {
+    clearTimeout(paperDraftTimer);
+    paperDraftTimer = null;
+  }
+  if (wasActive && typeof drillState !== 'undefined') drillState = null;
   data.projects = data.projects.filter(p => p.id !== id);
-  if (data.activeProjectId === id) {
+  if (wasActive) {
     data.activeProjectId = data.projects[0].id;
+    data.currentKP = null;
+    data.currentQuestion = null;
   }
   saveData(data);
   renderProjectList();
   renderBank();
   renderStudy();
+  renderDrillList();
+  if (wasActive) {
+    ['drillCard', 'drillDone', 'examCard', 'examResult'].forEach(cid => {
+      const el = document.getElementById(cid);
+      if (el) el.style.display = 'none';
+    });
+    const listCard = document.getElementById('drillListCard');
+    if (listCard) listCard.style.display = '';
+    const histOv = document.getElementById('drillHistOverlay');
+    if (histOv) histOv.remove();
+  }
   updateTopBar();
   toast('项目已删除', 'info');
 }
@@ -4486,12 +4563,19 @@ function switchProject(id) {
       return;
     }
     exitExam();
+  } else if (examState) {
+    // 已交卷结果页属于旧项目：历史已写入原项目记录，切项目直接收起，不带进新项目
+    if (examState.timer) clearInterval(examState.timer);
+    examState = null;
   }
-  const drillView = document.getElementById('view-drill');
-  const onDrill = !!(drillView && drillView.style.display !== 'none');
-  if (onDrill && typeof drillState !== 'undefined' && drillState && typeof drillHasProgress === 'function' && drillHasProgress(drillState)) {
-    drillSaveProgress();   // 先存回旧项目，再切换
+  if (typeof paperDraftTimer !== 'undefined' && paperDraftTimer) {
+    clearTimeout(paperDraftTimer);
+    paperDraftTimer = null;
   }
+  if (drillState && typeof drillHasProgress === 'function' && drillHasProgress(drillState)) {
+    drillSaveProgress();   // 先存回旧项目，再切换（即使当前停在题库页，练习进度也不能丢）
+  }
+  drillState = null;
   data.activeProjectId = id;
   data.currentKP = null;
   data.currentQuestion = null;
@@ -4501,15 +4585,12 @@ function switchProject(id) {
   renderStudy();
   updateTopBar();
   // 练习页不跟着项目切换重新渲染，会残留上一个项目的题目或考试界面
-  if (onDrill) {
-    document.getElementById('drillCard').style.display = 'none';
-    document.getElementById('drillDone').style.display = 'none';
-    document.getElementById('examCard').style.display = 'none';
-    document.getElementById('examResult').style.display = 'none';
-    document.getElementById('drillListCard').style.display = '';
-    if (typeof drillState !== 'undefined') drillState = null;
-    renderDrillList();
-  }
+  document.getElementById('drillCard').style.display = 'none';
+  document.getElementById('drillDone').style.display = 'none';
+  document.getElementById('examCard').style.display = 'none';
+  document.getElementById('examResult').style.display = 'none';
+  document.getElementById('drillListCard').style.display = '';
+  renderDrillList();
   const p = proj();
   toast(`已切换到"${p.name}"`, 'info');
 }
@@ -4673,7 +4754,7 @@ function showFeedback(isCorrect, explanation, answer, tier) {
     fb.innerHTML += `<div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(0,0,0,.1);">
       <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
         <span id="origKPToggle" style="font-size:.78rem;color:var(--primary);cursor:pointer;user-select:none;" onclick="toggleOriginalKP()">📖 查看原知识点 ▾</span>
-        <span style="font-size:.78rem;cursor:pointer;user-select:none;${kp.inWrongBook ? 'color:var(--warning);' : 'color:var(--text-muted);'}" onclick="toggleWrongBookFromFeedback()">${kp.inWrongBook ? '★ 移出错题本' : '☆ 加入错题本'}</span>
+        <span style="font-size:.78rem;cursor:pointer;user-select:none;${kp.inWrongBook ? 'color:var(--warning);' : 'color:var(--text-muted);'}" title="按整条知识点加入错题本（整组题一起练）" onclick="toggleWrongBookFromFeedback()">${kp.inWrongBook ? '★ 移出错题本' : '☆ 加入错题本'}</span>
         <span style="font-size:.78rem;cursor:pointer;user-select:none;color:var(--text-muted);" onclick="reportBadQuestion()">答案有误？点此纠正</span>
       </div>
       <div style="font-size:.7rem;color:var(--text-muted);margin-top:6px;opacity:.7;">💭 ${tip}</div>
@@ -4808,10 +4889,38 @@ function restoreFromUnderstand(kpId) {
   toast('已恢复全部题目为正常刷题模式', 'info');
 }
 
-// ── Understand-only toggle (per-question) ──
+// ── Understand-only toggle ──
+// 规则：在简答题上点「!」只跳过这一道简答；在选择/填空题上点「!」跳过本知识点的全部简答（选择填空照刷，到简答阶段自动通关），再点一次恢复全部简答。
+function understandBtnState(kp, q) {
+  if (!q) return { active: false, scope: 'one', tip: '标仅了解' };
+  if (q.type === 'short_answer') {
+    const active = !!q.understandOnly;
+    return { active, scope: 'one', tip: active ? '这道简答已跳过（简答阶段不再出），点击恢复' : '只跳过这道简答（简答阶段不再出它）' };
+  }
+  const saqs = ((kp && kp.questions && kp.questions.short_answer) || []).filter(sq => sq && !sq.needsAnswer);
+  const allSkip = saqs.length > 0 && saqs.every(sq => sq.understandOnly);
+  const tip = saqs.length === 0
+    ? '这条知识点没有简答题可跳过'
+    : (allSkip ? '本知识点的简答题已全部跳过，点击恢复' : '本知识点仅了解：跳过它的全部简答（选择/填空照刷）');
+  return { active: allSkip, scope: 'kp_short', tip };
+}
+
 function toggleUnderstandOnly() {
   const q = data.currentQuestion;
   if (!q) return;
+  const kp = data.currentKP;
+  const st = understandBtnState(kp, q);
+  if (st.scope === 'kp_short') {
+    const saqs = (kp && kp.questions && kp.questions.short_answer || []).filter(sq => sq && !sq.needsAnswer);
+    if (!saqs.length) { toast('这条知识点没有简答题可跳过', 'info'); return; }
+    const skip = !st.active; // 未全跳过则全跳过，已全跳过则全部恢复
+    saqs.forEach(sq => { sq.understandOnly = skip; });
+    saveData(data);
+    updateKPButtons();
+    toast(skip ? '已设为本知识点仅了解：跳过全部简答，选择填空照常刷（到简答阶段自动通关）' : '已恢复本知识点的全部简答题', 'info');
+    return;
+  }
+
   q.understandOnly = !q.understandOnly;
   saveData(data);
   updateKPButtons();
@@ -4823,12 +4932,10 @@ function toggleUnderstandOnly() {
     const typeLabel = questionTypeLabel(q.type, q) + (q.understandOnly ? ' (了解)' : '');
     badge.textContent = typeLabel;
   }
-  // If toggled on a short_answer question and all SA questions are now understandOnly, auto-promote
-  if (q.understandOnly && data.currentKP && data.currentKP.currentLevel === 'short_answer') {
-    const saqs = data.currentKP.questions.short_answer || [];
+  // 简答阶段若所有简答都标了仅了解，直接判掌握
+  if (q.understandOnly && kp && kp.currentLevel === 'short_answer') {
+    const saqs = kp.questions.short_answer || [];
     if (saqs.length > 0 && saqs.every(sq => sq.understandOnly)) {
-      // All short_answer questions are understandOnly — advance KP
-      const kp = data.currentKP;
       kp.currentLevel = 'mastered';
       kp.masteredAt = Date.now();
       if (kp.inWrongBook) { kp.wrongCycles = (kp.wrongCycles || 0) + 1; kp._wrongJustMastered = true; }
@@ -4838,7 +4945,7 @@ function toggleUnderstandOnly() {
       return;
     }
   }
-  toast(q.understandOnly ? '本题已标为仅了解（选择+填空后跳过简答）' : '已取消仅了解标记，恢复完整三级递进', 'info');
+  toast(q.understandOnly ? '这道简答已跳过（简答阶段不再出它）' : '已恢复这道简答题', 'info');
 }
 
 // ── Wrong book toggle ──
@@ -4849,7 +4956,7 @@ function toggleWrongBook() {
   if (!kp.inWrongBook) { kp.wrongCycles = 0; kp._wrongJustMastered = false; }
   saveData(data);
   updateKPButtons();
-  toast(kp.inWrongBook ? '已加入错题本' : '已移出错题本', 'info');
+  toast(kp.inWrongBook ? '已把本知识点加入错题本（整组题一起练）' : '已把本知识点移出错题本', 'info');
 }
 
 let _pendingBatchNum = 0;
@@ -5139,17 +5246,47 @@ async function regenerateKP(kpId) {
   const p = proj();
   const kp = (p.kps || []).find(k => k.id === kpId);
   if (!kp) return;
-  if (!confirm('重新生成这条知识点的题目？\n\n会调用一次 API，覆盖现有题目，并把它的刷题进度重置到第一级。')) return;
+  if (!confirm('重新生成这条知识点的题目？\n\n会调用一次 API，覆盖现有题目（旧题上的深度解析也会随旧题被替换），并把刷题进度重置到起始题型。\n\n已交卷的模考记录与答卷快照会保留，仍可回看。')) return;
   const btn = document.getElementById('qvRegenBtn');
   if (btn) { btn.disabled = true; btn.textContent = '生成中...'; }
   try {
-    const result = await callDeepSeekAPI(
-      '请只为下面这一条知识点出题，knowledge_points 数组里只放这一条，不要拆分也不要合并：\n\n' + kp.content,
-      null
-    );
-    const checked = validateAndRepair(parseAIResult(result));
+    // 与批量生成共用同一条链路：单条提示词 + 主题名/同资料其他主题（用于干扰项）+ 配图，再兜底合并为一条
+    const rawImgs = [];
+    const seenImg = new Set();
+    const collectIm = im => {
+      if (!im || !im.id || seenImg.has(im.id)) return;
+      const rec = imageBank[im.id];
+      if (!rec || !rec.dataUrl) return;
+      seenImg.add(im.id);
+      rawImgs.push({ id: im.id, name: im.name || rec.name || '', marker: rawImgs.length + 1, dataUrl: rec.dataUrl });
+    };
+    (kp.images || []).forEach(collectIm);
+    ['choice', 'fill_blank', 'short_answer'].forEach(t => {
+      ((kp.questions && kp.questions[t]) || []).forEach(q => (q.images || []).forEach(collectIm));
+    });
+    const imgs = rawImgs.map((im, i) => {
+      const orig = (kp.images || []).find(x => x && x.id === im.id);
+      return orig && orig.marker ? Object.assign({}, im, { marker: orig.marker }) : im;
+    });
+    let subImgs = imgs.filter(im => String(kp.content || '').includes('[图' + im.marker + ']'));
+    if (!subImgs.length && imgs.length) subImgs = imgs;
+    const kpTitle = kp.title || (Array.isArray(kp.tags) && kp.tags[0]) || '';
+    const siblingTitles = (p.kps || [])
+      .filter(k => k && k.id !== kp.id)
+      .map(k => k.title || (Array.isArray(k.tags) && k.tags[0]) || '')
+      .filter(Boolean);
+    const result = await callOneKPQuestions(kp.content, null, subImgs, kpTitle, siblingTitles);
+    const one = mergeKPsToOne(parseAIResult(result), kp.content, kp.tags);
+    if (one) {
+      if (kp.title) one.title = kp.title;
+      if (kp.topic) one.topic = kp.topic;
+      if (kp.topicLead) one.topicLead = kp.topicLead;
+    }
+    const checked = validateAndRepair(one ? [one] : []);
     if (!checked.kps.length) throw new Error('生成结果未通过质检，请重试一次');
+    attachImagesToKPs(checked.kps, subImgs);
     const nk = checked.kps[0];
+    if ((!nk.images || !nk.images.length) && kp.images && kp.images.length) nk.images = kp.images;
     kp.questions = nk.questions;
     if (nk.tags && nk.tags.length) kp.tags = nk.tags;
     kp.currentLevel = (getLevelOrder(kp) || ['choice'])[0];
@@ -5221,30 +5358,26 @@ function refreshQuestionStats() {
 function updateKPButtons() {
   const kp = data.currentKP;
   const q = data.currentQuestion;
-  // Understand button — per-question state
+  // Understand button — 简答题只切自己，选择/填空切整条知识点的简答
   const uBtn = document.getElementById('qpUnderstandBtn');
   const uTip = document.getElementById('qpUnderstandTip');
   const wrap = document.getElementById('qpUnderstandWrap');
   if (!kp || !uBtn) return;
   wrap.style.display = '';
-  if (q && q.understandOnly) {
-    uBtn.classList.add('flagged');
-    uTip.textContent = '本题已标为仅了解，点击取消';
-  } else {
-    uBtn.classList.remove('flagged');
-    uTip.textContent = '标本题为了解型（跳过简答）';
-  }
-  // Star button
+  const uSt = understandBtnState(kp, q);
+  uBtn.classList.toggle('flagged', !!uSt.active);
+  uTip.textContent = uSt.tip;
+  // Star button（错题本按整条知识点收录）
   const sBtn = document.getElementById('qpStarBtn');
   const sTip = document.getElementById('qpStarTip');
   if (kp.inWrongBook) {
     sBtn.classList.add('starred');
     sBtn.textContent = '★';
-    sTip.textContent = `错题本中${kp.wrongCycles > 0 ? ' (已攻克' + kp.wrongCycles + '次)' : ''}，点击移出`;
+    sTip.textContent = `本知识点在错题本中${kp.wrongCycles > 0 ? ' (已攻克' + kp.wrongCycles + '次)' : ''}，点击移出`;
   } else {
     sBtn.classList.remove('starred');
     sBtn.textContent = '☆';
-    sTip.textContent = '加入错题本';
+    sTip.textContent = '把本知识点加入错题本（整组题一起练）';
   }
 }
 
@@ -5399,8 +5532,9 @@ function toggleWrongBookFromFeedback() {
   links.forEach(el => {
     el.style.color = kp.inWrongBook ? 'var(--warning)' : 'var(--text-muted)';
     el.textContent = kp.inWrongBook ? '★ 移出错题本' : '☆ 加入错题本';
+    el.title = '按整条知识点加入错题本（整组题一起练）';
   });
-  toast(kp.inWrongBook ? '已加入错题本' : '已移出错题本', 'info');
+  toast(kp.inWrongBook ? '已把本知识点加入错题本（整组题一起练）' : '已把本知识点移出错题本', 'info');
 }
 
 function toggleOriginalKP() {
@@ -5418,34 +5552,74 @@ function toggleOriginalKP() {
 }
 
 
+// 错题本打印参考答案：选择题统一走“字母．选项原文”（含共用选项/完型），填空多空带序号，简答带小问
+function printWrongbookAnswerText(q) {
+  if (!q) return '';
+  if (q.type === 'choice') return examCorrectAnswerText(q);
+  if (q.type === 'fill_blank') {
+    const bs = (Array.isArray(q.blanks) ? q.blanks : [])
+      .map(b => String(b == null ? '' : b).trim()).filter(Boolean);
+    if (bs.length === 1) return bs[0];
+    if (bs.length > 1) return bs.map((b, i) => '(' + (i + 1) + ') ' + b).join('；');
+  }
+  if (Array.isArray(q.parts) && q.parts.length && Array.isArray(q.partsAnswers)) {
+    return q.parts.map((p, i) => (p.no || ('(' + (i + 1) + ')')) + ' ' + (q.partsAnswers[i] || '（原文没给答案）')).join('\n');
+  }
+  if (Array.isArray(q.answer)) return q.answer.map(String).join('；');
+  return String(q.answer || '').trim() || '（原文没给答案）';
+}
+
+// 错题本打印题干与选项行（纯文本）
+function printWrongbookQuestionLines(q) {
+  const lines = [];
+  if (!q) return lines;
+  if (q.lead) lines.push(String(q.lead));
+  if (q.text) lines.push(String(q.text));
+  if (Array.isArray(q.options) && q.options.length) {
+    q.options.forEach((o, i) => lines.push('  ' + optionLetterAt(i) + '．' + (typeof normOptionText === 'function' ? normOptionText(o) : String(o))));
+  }
+  if (Array.isArray(q.subs) && q.subs.length) {
+    q.subs.forEach((s, i) => lines.push((s.subNo || s.no || ('(' + (i + 1) + ')')) + ' ' + (s.text || '')));
+  }
+  if (Array.isArray(q.parts) && q.parts.length) {
+    q.parts.forEach((p, i) => lines.push((p.no || ('(' + (i + 1) + ')')) + ' ' + (p.text || '')));
+  }
+  return lines;
+}
+
 function printWrongbook() {
   const wrongKPs = proj().kps.filter(k => k.inWrongBook && !k.hidden);
   if (wrongKPs.length === 0) { toast('错题本中没有可打印的内容', 'error'); return; }
-  let lines = [];
-  wrongKPs.forEach((kp, i) => {
-    lines.push('========================================');
-    lines.push('【知识点 ' + (i + 1) + '】' + (kp.content || (Array.isArray(kp.tags) ? kp.tags.join(' · ') : '')));
-    if (Array.isArray(kp.tags) && kp.tags.length) lines.push('标签：' + kp.tags.join(', '));
-    lines.push('');
+  const sections = wrongKPs.map((kp, i) => {
+    const blocks = [];
+    blocks.push('<div class="wb-kp">【知识点 ' + (i + 1) + '】' + escapeHtml(kp.content || (Array.isArray(kp.tags) ? kp.tags.join(' · ') : '')) + '</div>');
+    if (Array.isArray(kp.tags) && kp.tags.length) blocks.push('<div class="wb-tags">标签：' + escapeHtml(kp.tags.join(', ')) + '</div>');
     ['choice', 'fill_blank', 'short_answer'].forEach(lvl => {
       const qs = kp.questions[lvl] || [];
-      if (qs.length === 0) return;
-      const lvlName = {choice: '选择题', fill_blank: '填空题', short_answer: '简答题'}[lvl];
       qs.forEach((q, qi) => {
-        lines.push('【' + lvlName + ' ' + (qi + 1) + '】' + q.text);
-        if (lvl === 'choice' && q.options) {
-          q.options.forEach(o => lines.push('  ' + o));
-        }
-        lines.push('答案：' + (Array.isArray(q.blanks) ? q.blanks.join('、') : Array.isArray(q.answer) ? q.answer.join(', ') : q.answer));
-        lines.push('');
+        const imgsHtml = questionImagesHtml(q, kp) || '';
+        blocks.push('<div class="wb-q">'
+          + '<div class="wb-qt">【' + escapeHtml(questionTypeLabel(lvl, q)) + ' ' + (qi + 1) + '】</div>'
+          + '<div class="wb-qs">' + printWrongbookQuestionLines(q).map(l => escapeHtml(l)).join('<br>') + '</div>'
+          + imgsHtml
+          + '<div class="wb-qa"><b>参考答案：</b>' + escapeHtml(printWrongbookAnswerText(q)) + '</div>'
+          + (q.explanation ? '<div class="wb-qa"><b>解析：</b>' + escapeHtml(q.explanation) + '</div>' : '')
+          + '</div>');
       });
     });
-  });
-  const content = lines.join('\n');
+    return '<section class="wb-sec">' + blocks.join('') + '</section>';
+  }).join('');
   const w = window.open('', '_wrongbook_print');
-  w.document.write('<pre style="font-family:inherit;white-space:pre-wrap;max-width:720px;margin:0 auto;padding:20px;line-height:1.8;font-size:14px;">' + content.replace(/</g, '&lt;') + '</pre><script>window.onload=function(){window.print();}<\/script>');
+  w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>错题本打印</title>'
+    + '<style>body{font-family:inherit;color:#111;line-height:1.75;font-size:14px;max-width:760px;margin:0 auto;padding:20px;}'
+    + '.wb-sec{border-bottom:1px solid #ddd;margin-bottom:18px;padding-bottom:8px;}'
+    + '.wb-kp{font-weight:700;font-size:16px;margin:10px 0 4px;}.wb-tags{color:#555;font-size:12px;margin-bottom:6px;}'
+    + '.wb-q{margin:10px 0;break-inside:avoid;}.wb-qt{font-weight:600;color:#333;}.wb-qs{margin:4px 0;}'
+    + '.q-images img,img{max-width:100%;max-height:360px;display:block;margin:6px 0;object-fit:contain;}'
+    + '.wb-qa{font-size:13px;color:#333;margin-top:4px;}</style></head><body>'
+    + sections + '<script>window.onload=function(){window.print();}<\/script></body></html>');
   w.document.close();
-  toast('已生成' + wrongKPs.length + '个错题知识点的打印页面，可保存为 PDF', 'success');
+  toast('已生成' + wrongKPs.length + '个错题知识点的打印页面（含答案与配图），可保存为 PDF', 'success');
 }
 
 function nextQuestion() {
@@ -5525,7 +5699,7 @@ function renderKPItem(list, kp) {
         <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();startDrill(${jsStr(kp.id)},'seq')">▶ 练这组</button>
         <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();renameDrillPrompt(${jsStr(kp.id)})" title="只改显示名称，不影响题目和进度">✎ 改名</button>
         <button class="btn btn-sm btn-ghost" onclick="event.stopPropagation();resetDrill(${jsStr(kp.id)})">清零记录</button>
-        <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="event.stopPropagation();deleteKP(${jsStr(kp.id)})" title="把这一组连同题目、进度一起删掉，不可恢复">🗑 删除</button>
+        <button class="btn btn-sm btn-ghost" style="color:var(--danger);" onclick="event.stopPropagation();deleteKP(${jsStr(kp.id)})" title="把这一组连同题目、进度一起删掉（不可恢复）；收藏夹里这一组的收藏也会移出，已交卷答卷仍可回看">🗑 删除</button>
       </div>
     `;
     list.appendChild(div);
@@ -5558,7 +5732,7 @@ function renderKPItem(list, kp) {
 }
 
 // 删除一整组（练习组或知识点）：题、进度、专属图片一起清掉，不可恢复。
-// 只想到此为止不再刷、但想留着题看的，用「斩杀」。
+// 替代入口按类型区分：知识点可用「斩杀」只停不刷；练习组没有斩杀，用「清零记录」只清进度。
 function deleteKP(kpId) {
   const p = proj();
   const i = (p.kps || []).findIndex(k => k.id === kpId);
@@ -5567,17 +5741,26 @@ function deleteKP(kpId) {
   const types = ['choice', 'fill_blank', 'short_answer'];
   const totalQ = types.reduce((s, t) => s + ((kp.questions && kp.questions[t]) || []).length, 0);
   const name = kpDisplayTitle(kp, '(未命名)');
-  if (!confirm('删除「' + name + '」？\n\n这一组 ' + totalQ + ' 题会从题库里彻底移除，做过的记录一起清掉，删了没法恢复。\n（只想不再刷、但留着题目，用「斩杀」）')) return;
+  const examUsed = typeof examUsesKp === 'function' && examUsesKp(kpId);
+  const examActive = examUsed && typeof examIsActive === 'function' && examIsActive();
+  const examExtra = examActive
+    ? (examState.paper
+      ? '\n\n注意：当前正在进行的随机卷包含这一组的题目，删除会结束这场考试（已答内容会先保存草稿，再打开时跳过已删题）。'
+      : '\n\n注意：当前正在进行的模拟考试属于这一组，删除会结束这场未交卷的考试。')
+    : '';
+  const altTip = kp.drill
+    ? '（只想清空做题记录、留着题目，可点卡片上的「清零记录」）'
+    : '（只想暂时不再刷、但留着题目，用「斩杀」）';
+  const sideTip = '\n收藏夹里属于这一组的收藏也会一并移出；已交卷的答卷快照仍保留可回看。';
+  if (!confirm('删除「' + name + '」？\n\n这一组 ' + totalQ + ' 题会从题库里彻底移除，做过的记录一起清掉，删了没法恢复。\n' + altTip + sideTip + examExtra)) return;
 
-  // 图片回收：只删这组独占的，别的组还在用的留着
+  // 图片回收：只删这组独占的；别的题、模考快照、旧卷子记录/草稿快照还在引用的图都留着
   const mine = kpImageIds(kp);
   if (mine.size) {
-    const shared = new Set();
+    const shared = retainedImageIdsExcludingKp(p, kpId);
     (data.projects || []).forEach(other => {
-      (other.kps || []).forEach(k => {
-        if (other === p && k.id === kpId) return;
-        kpImageIds(k).forEach(imgId => shared.add(imgId));
-      });
+      if (other === p) return;
+      projectRetainedImageIds(other).forEach(imgId => shared.add(imgId));
     });
     let cleaned = 0;
     mine.forEach(id => {
@@ -5596,14 +5779,25 @@ function deleteKP(kpId) {
     document.getElementById('drillDone').style.display = 'none';
     document.getElementById('drillListCard').style.display = '';
   }
-  if (typeof examState !== 'undefined' && examState && examState.kpId === kpId) {
-    if (examState.timer) clearInterval(examState.timer);
-    examState = null;
-    const ec = document.getElementById('examCard');
-    if (ec) ec.style.display = 'none';
-  }
 
   (p.kps || []).splice(i, 1);
+  if (typeof examState !== 'undefined' && examState && typeof examUsesKp === 'function' && examUsesKp(kpId)) {
+    const st = examState;
+    // 已交卷的随机卷结果页用内存里的题目快照渲染、不依赖题库，留着给用户继续看解析；其余安全收尾
+    const keepSubmittedPaperResult = !!st.paper && (st.submitted || !!st.result);
+    if (!keepSubmittedPaperResult) {
+      if (!st.submitted && st.paper && typeof examStashActivePaper === 'function') {
+        examStashActivePaper();   // 先把已答内容写进草稿，草稿里已删的题在恢复时会自动跳过
+      }
+      if (st.timer) clearInterval(st.timer);
+      examState = null;
+      const ec = document.getElementById('examCard');
+      const er = document.getElementById('examResult');
+      if (ec) ec.style.display = 'none';
+      if (er) er.style.display = 'none';
+      document.getElementById('drillListCard').style.display = '';
+    }
+  }
   data.currentKP = null;
   data.currentQuestion = null;
   saveData(data);
@@ -5618,7 +5812,7 @@ function resetKP(kpId) {
   const kp = proj().kps.find(k => k.id === kpId);
   if (!kp) return;
   const name = kpDisplayTitle(kp, '(未命名)');
-  if (!confirm('重置「' + name + '」？\n\n会退回第一级，清掉连对次数、错题本标记、已斩杀状态和熟练度；题目不会删除，但当前刷题进度会归零。')) return;
+  if (!confirm('重置「' + name + '」？\n\n会退回起始题型（第一个有题的等级），清掉连对次数、错题本标记、已斩杀状态和熟练度；题目不会删除，但当前刷题进度会归零。')) return;
   kp.currentLevel = getLevelOrder(kp)[0] || 'choice';
   kp.weight = 100;
   kp.hidden = false;
@@ -6425,7 +6619,7 @@ function manualImport() {
 // 单项目导出时只带它引用到的图片，进度卡和题库迁移都不怕丢图
 function collectProjectImages(p) {
   const out = {};
-  projectImageIds(p).forEach(id => {
+  projectRetainedImageIds(p).forEach(id => {
     const rec = imageBank[id];
     if (rec && safeImageDataUrl(rec.dataUrl)) out[id] = rec;
   });
@@ -6456,15 +6650,16 @@ function loadImagesFrom(obj, replace) {
 function exportData() {
   const exportObj = { type: 'full_backup', projects: data.projects, activeProjectId: data.activeProjectId, images: imageBank, version: '3.0', exportedAt: new Date().toISOString() };
   downloadJSON(exportObj, backupFileName('全部项目', new Date()));
-  toast('全部项目已导出，请妥善保存此文件', 'success');
+  toast('全部项目已导出（含题目、图片、进度和卷子/草稿记录），请妥善保存此文件', 'success');
 }
 
 function exportCurrentProject() {
   const p = proj();
-  if (!p || (p.kps || []).length === 0) { toast('当前项目没有知识点，无需导出', 'error'); return; }
+  const hasContent = p && ((p.kps || []).length > 0 || (p.papers || []).length > 0 || (p.paperDrafts || []).length > 0);
+  if (!hasContent) { toast('当前项目没有可导出的题目或记录', 'error'); return; }
   const exportObj = { type: 'single_project', projectName: p.name, project: p, images: collectProjectImages(p), version: '3.0', exportedAt: new Date().toISOString() };
   downloadJSON(exportObj, backupFileName(p.name, new Date()));
-  toast('"' + p.name + '" 已导出（不含其他项目进度）', 'success');
+  toast('"' + p.name + '" 已导出（含题目、图片与练习/考试记录）', 'success');
 }
 
 // ──────────────────────────────────────
@@ -6487,12 +6682,23 @@ function questionStreaks(kp) {
   return out;
 }
 
-// 练习组的练习记录：每题 [做过次数, 答对次数, 上次是否答错]
+// 练习组的练习记录：每题 [做过次数, 答对次数, 上次是否答错]（进度卡导出格式保持不变）
 function drillStats(kp) {
   const out = {};
   ['choice', 'fill_blank', 'short_answer'].forEach(t => {
     ((kp.questions && kp.questions[t]) || []).forEach(q => {
       if (q.id) out[q.id] = [q.tries || 0, q.correct || 0, q.lastWrong ? 1 : 0];
+    });
+  });
+  return out;
+}
+
+// 项目合并用的完整练习状态：在前三位基础上多带 [上次是否部分对, 部分对次数]
+function drillFullStats(kp) {
+  const out = {};
+  ['choice', 'fill_blank', 'short_answer'].forEach(t => {
+    ((kp.questions && kp.questions[t]) || []).forEach(q => {
+      if (q.id) out[q.id] = [q.tries || 0, q.correct || 0, q.lastWrong ? 1 : 0, q.lastPartial ? 1 : 0, q.partial || 0];
     });
   });
   return out;
@@ -6577,25 +6783,257 @@ function mergeProgressItem(kp, item) {
   if (!kp._peakLevel || (LEVEL_RANK[item.peak] || 0) > (LEVEL_RANK[kp._peakLevel] || 0)) {
     if (item.peak) kp._peakLevel = item.peak;
   }
-  // 练习组：轮数取多、每题次数取多、错题取并集
+  // 练习组：轮数取多、每题次数取多、错题取并集（含部分对状态）
   if (kp.drill && item.drill) {
     kp.drillRounds = Math.max(kp.drillRounds || 0, item.drill.rounds || 0);
     const stats = item.drill.stats || {};
     ['choice', 'fill_blank', 'short_answer'].forEach(t => {
       ((kp.questions && kp.questions[t]) || []).forEach(q => {
         const s = stats[q.id];
-        if (!s) return;
+        if (!Array.isArray(s)) return;
         q.tries = Math.max(q.tries || 0, s[0] || 0);
         q.correct = Math.max(q.correct || 0, s[1] || 0);
         q.lastWrong = !!(q.lastWrong || s[2]);
+        q.lastPartial = !!(q.lastPartial || s[3]);
+        if (s[4]) q.partial = Math.max(q.partial || 0, s[4]);
       });
     });
   }
 }
 
+// ── 数据合并辅助（纯数据操作，方便单测；不改动 src 输入对象） ──
+
+function mergeClone(obj) {
+  try { return JSON.parse(JSON.stringify(obj)); }
+  catch (e) { return obj; }
+}
+
+// 把以来源题 id 为键的统计表（streaks / drill stats）映射为目标题 id，映射不到的保留原键
+function remapStatsByQid(stats, mapQid) {
+  const out = {};
+  if (!stats || typeof stats !== 'object') return out;
+  const fn = typeof mapQid === 'function' ? mapQid : (x => x);
+  Object.keys(stats).forEach(k => {
+    const nk = fn(k);
+    if (out[nk] === undefined || Array.isArray(stats[k])) out[nk] = stats[k];
+  });
+  return out;
+}
+
+// 合并练习组/知识点的模拟考试历史与快照：按 id 去重、按时间升序、只保留最近 maxHistory 次及其快照
+function mergeExamHistoryRecords(kp, srcHistory, srcSnaps, maxHistory = 20, mapQid, mapKpId) {
+  if (!kp || typeof kp !== 'object') return 0;
+  if (!Array.isArray(kp.examHistory)) kp.examHistory = [];
+  if (!kp.examSnaps || typeof kp.examSnaps !== 'object') kp.examSnaps = {};
+  const remapRow = r => {
+    if (!r || typeof r !== 'object') return r;
+    const c = mergeClone(r);
+    if (c.qid && typeof mapQid === 'function') c.qid = mapQid(c.qid);
+    if (c.kpId && typeof mapKpId === 'function') c.kpId = mapKpId(c.kpId);
+    return c;
+  };
+  const remapHist = h => {
+    const c = mergeClone(h);
+    if (c && Array.isArray(c.rows)) c.rows = c.rows.map(remapRow);
+    return c;
+  };
+  const history = kp.examHistory.map(h => mergeClone(h));
+  const byId = new Map();
+  history.forEach((h, i) => {
+    const key = (h && h.id) || ('idx_' + i + '_' + ((h && h.at) || 0));
+    byId.set(key, i);
+  });
+  let added = 0;
+  (Array.isArray(srcHistory) ? srcHistory : []).forEach(h => {
+    if (!h || typeof h !== 'object') return;
+    const key = h.id || ('src_' + (h.at || 0) + '_' + (h.score || 0));
+    const mapped = remapHist(h);
+    if (byId.has(key)) {
+      const idx = byId.get(key);
+      // 同一次考试若一边已完成自评、另一边还有待自评，保留自评更完整的一边
+      if ((h.selfPending || 0) < (history[idx].selfPending || 0)) history[idx] = mapped;
+      return;
+    }
+    byId.set(key, history.length);
+    history.push(mapped);
+    added++;
+  });
+  history.sort((a, b) => (Number(a && a.at) || 0) - (Number(b && b.at) || 0));
+  const kept = maxHistory > 0 && history.length > maxHistory ? history.slice(history.length - maxHistory) : history;
+  kp.examHistory = kept;
+  const mergedSnaps = {};
+  const keyOf = qid => (typeof mapQid === 'function' ? mapQid(qid) : qid);
+  Object.keys(kp.examSnaps || {}).forEach(qid => { mergedSnaps[keyOf(qid)] = kp.examSnaps[qid]; });
+  if (srcSnaps && typeof srcSnaps === 'object') {
+    Object.keys(srcSnaps).forEach(qid => {
+      const nk = keyOf(qid);
+      if (!mergedSnaps[nk] && srcSnaps[qid]) mergedSnaps[nk] = mergeClone(srcSnaps[qid]);
+    });
+  }
+  if (kept.length) {
+    const liveQids = new Set();
+    kept.forEach(h => (Array.isArray(h.rows) ? h.rows : []).forEach(r => { if (r && r.qid) liveQids.add(r.qid); }));
+    Object.keys(mergedSnaps).forEach(qid => { if (!liveQids.has(qid)) delete mergedSnaps[qid]; });
+  }
+  kp.examSnaps = mergedSnaps;
+  return added;
+}
+
+// 合并已交卷随机卷记录：同 id 合并各次作答（按 attempt.id 去重、时间降序）与快照，按最新时间降序排列
+function mergePapersRecordsInto(targetPapers, srcPapers, mapKpId, maxAttempts = 10, maxPapers = 20) {
+  const mapFn = typeof mapKpId === 'function' ? mapKpId : (x => x);
+  const remapItems = items => (Array.isArray(items) ? items : []).map(it => {
+    if (!it || typeof it !== 'object') return it;
+    const c = mergeClone(it);
+    if (c.kpId) c.kpId = mapFn(c.kpId);
+    return c;
+  });
+  const remapAttempt = att => {
+    const a = mergeClone(att || {});
+    a.items = remapItems(a.items);
+    a.rows = (Array.isArray(a.rows) ? a.rows : []).map(r => {
+      if (r && r.kpId) r.kpId = mapFn(r.kpId);
+      return r;
+    });
+    return a;
+  };
+  const out = (Array.isArray(targetPapers) ? targetPapers : []).map(rec => {
+    const r = mergeClone(rec || {});
+    if (Array.isArray(r.attempts)) r.attempts = r.attempts.map(remapAttempt);
+    return r;
+  });
+  const byId = new Map();
+  out.forEach((r, i) => byId.set(r.id || ('rec_' + i), i));
+
+  (Array.isArray(srcPapers) ? srcPapers : []).forEach(src => {
+    if (!src || typeof src !== 'object') return;
+    const key = src.id || ('src_' + (src.at || 0) + '_' + (src.title || ''));
+    if (!byId.has(key)) {
+      const r = mergeClone(src);
+      if (Array.isArray(r.attempts)) r.attempts = r.attempts.map(remapAttempt);
+      if (Array.isArray(r.items)) r.items = remapItems(r.items);
+      byId.set(key, out.length);
+      out.push(r);
+      return;
+    }
+    const dst = out[byId.get(key)];
+    dst.snaps = mergeClone(Object.assign({}, src.snaps || {}, dst.snaps || {}));
+    if (!dst.title && src.title) dst.title = src.title;
+    if (!dst.origin && src.origin) dst.origin = src.origin;
+    dst.cfg = Object.assign({}, src.cfg || {}, dst.cfg || {});
+    if (dst.title) dst.cfg.title = dst.title;
+    const attMap = new Map();
+    const mergedAtt = [];
+    const pushAtt = (raw, fromDst) => {
+      if (!raw || typeof raw !== 'object') return;
+      const k = raw.id || ('att_' + (raw.at || 0));
+      if (attMap.has(k)) {
+        const idx = attMap.get(k);
+        if (!fromDst && (raw.selfPending || 0) < (mergedAtt[idx].selfPending || 0)) mergedAtt[idx] = remapAttempt(raw);
+        return;
+      }
+      attMap.set(k, mergedAtt.length);
+      mergedAtt.push(remapAttempt(raw));
+    };
+    (Array.isArray(dst.attempts) ? dst.attempts : []).forEach(a => pushAtt(a, true));
+    (Array.isArray(src.attempts) ? src.attempts : []).forEach(a => pushAtt(a, false));
+    mergedAtt.sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0));
+    dst.attempts = maxAttempts > 0 && mergedAtt.length > maxAttempts ? mergedAtt.slice(0, maxAttempts) : mergedAtt;
+    if (dst.attempts.length) {
+      const latest = dst.attempts[0];
+      dst.at = latest.at || dst.at;
+      dst.seconds = latest.seconds != null ? latest.seconds : dst.seconds;
+      dst.full = latest.full != null ? latest.full : dst.full;
+      dst.score = latest.score != null ? latest.score : dst.score;
+      dst.selfPending = latest.selfPending || 0;
+      if (Array.isArray(latest.items) && latest.items.length) dst.items = remapItems(latest.items);
+    }
+  });
+  out.sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0));
+  return maxPapers > 0 && out.length > maxPapers ? out.slice(0, maxPapers) : out;
+}
+
+// 合并未交卷随机卷草稿：同 id 取更新时间较新的一份，按更新时间降序排列
+function mergePaperDraftsInto(targetDrafts, srcDrafts, mapKpId, maxDrafts = 20) {
+  const mapFn = typeof mapKpId === 'function' ? mapKpId : (x => x);
+  const prep = raw => {
+    const d = mergeClone(raw || {});
+    if (!Array.isArray(d.items)) d.items = [];
+    d.items = d.items.map(it => {
+      if (!it || typeof it !== 'object') return it;
+      const c = mergeClone(it);
+      if (c.kpId) c.kpId = mapFn(c.kpId);
+      return c;
+    });
+    return d;
+  };
+  const out = (Array.isArray(targetDrafts) ? targetDrafts : []).filter(Boolean).map(prep);
+  const idxOf = new Map();
+  out.forEach((d, i) => { if (d.id) idxOf.set(d.id, i); });
+  (Array.isArray(srcDrafts) ? srcDrafts : []).filter(Boolean).forEach(raw => {
+    if (!raw.id) return;
+    if (!idxOf.has(raw.id)) {
+      idxOf.set(raw.id, out.length);
+      out.push(prep(raw));
+      return;
+    }
+    const i = idxOf.get(raw.id);
+    const curTime = Number(out[i].updatedAt || out[i].at) || 0;
+    const newTime = Number(raw.updatedAt || raw.at) || 0;
+    if (newTime > curTime) out[i] = prep(raw);
+  });
+  out.sort((a, b) => (Number(b.updatedAt || b.at) || 0) - (Number(a.updatedAt || a.at) || 0));
+  return maxDrafts > 0 && out.length > maxDrafts ? out.slice(0, maxDrafts) : out;
+}
+
+// 合并练习中的未交卷进度存档：key 形如 "kpId|mode" 或 "fav:folderId|mode"，需跟着合并后的新 id 改写
+// 存档引用不到目标项目里的组/夹时跳过（恢复时也会按题集匹配自动作废）
+function mergeDrillSessionsInto(targetMap, srcMap, kpIdMap, folderIdMap) {
+  const out = Object.assign({}, targetMap || {});
+  const kpMap = kpIdMap || {};
+  const fMap = folderIdMap || {};
+  const src = srcMap && typeof srcMap === 'object' ? srcMap : {};
+  Object.keys(src).forEach(key => {
+    const snap = src[key];
+    if (!snap || typeof snap !== 'object') return;
+    const sep = key.lastIndexOf('|');
+    if (sep < 0) return;
+    const srcPart = key.slice(0, sep);
+    const modePart = key.slice(sep + 1);
+    let dstSource = '';
+    let dstFolderId = null;
+    let dstKpId = null;
+    if (srcPart.indexOf('fav:') === 0) {
+      const fid = srcPart.slice(4);
+      dstFolderId = fMap[fid] || null;
+      if (!dstFolderId) return;
+      dstSource = 'fav:' + dstFolderId;
+    } else {
+      dstKpId = kpMap[srcPart] || null;
+      if (!dstKpId) return;
+      dstSource = dstKpId;
+    }
+    const newKey = dstSource + '|' + (modePart || snap.mode || 'seq');
+    if (out[newKey] && (Number(out[newKey].savedAt) || 0) >= (Number(snap.savedAt) || 0)) return;
+    const copy = mergeClone(snap);
+    copy.kpId = dstKpId;
+    copy.folderId = dstFolderId;
+    if (Array.isArray(copy.ids)) {
+      copy.ids = copy.ids.map(it => {
+        if (!it || typeof it !== 'object' || !it.kpId) return it;
+        return Object.assign({}, it, { kpId: kpMap[it.kpId] || it.kpId });
+      });
+    }
+    out[newKey] = copy;
+  });
+  return out;
+}
+
 // 把来源项目的知识点并入目标项目：同一条（先认 id，再认内容）合并进度，新的整体接收
 function mergeProjectInto(target, srcProject) {
   if (!target.kps) target.kps = [];
+  const papersBefore = (target.papers || []).length;
+  const draftsBefore = (target.paperDrafts || []).length;
   const byId = new Map(target.kps.map(k => [k.id, k]));
   const byKey = new Map(target.kps.map(k => [kpMatchKey(k.content), k]));
   const refMap = {};   // 来源 "kpId|qId" → 目标 {kpId, qId}，收藏夹合并时按它对上题
@@ -6614,22 +7052,33 @@ function mergeProjectInto(target, srcProject) {
     });
   };
   let added = 0, updated = 0;
+  const kpIdMap = {};   // 来源 kpId → 合并后目标项目里的 kpId
+  const mapKpId = id => kpIdMap[id] || id;
   (srcProject.kps || []).forEach(srcKp => {
     const origKpId = srcKp.id;
     const local = byId.get(srcKp.id) || byKey.get(kpMatchKey(srcKp.content));
     if (!local) {
-      if (!srcKp.id || byId.has(srcKp.id)) srcKp.id = uid();
-      if (!srcKp.batch) {
-        srcKp.batch = target.kps.length ? Math.max(...target.kps.map(k => k.batch || 1)) : 1;
+      const newKp = mergeClone(srcKp);
+      if (!newKp.id || byId.has(newKp.id)) newKp.id = uid();
+      if (origKpId) kpIdMap[origKpId] = newKp.id;
+      if (!newKp.batch) {
+        newKp.batch = target.kps.length ? Math.max(...target.kps.map(k => k.batch || 1)) : 1;
       }
-      target.kps.push(srcKp);
-      byId.set(srcKp.id, srcKp);
-      byKey.set(kpMatchKey(srcKp.content), srcKp);
-      mapQRefs(srcKp, origKpId || srcKp.id, srcKp);
+      target.kps.push(newKp);
+      byId.set(newKp.id, newKp);
+      byKey.set(kpMatchKey(newKp.content), newKp);
+      mapQRefs(newKp, origKpId || newKp.id, newKp);
       added++;
       return;
     }
+    if (origKpId) kpIdMap[origKpId] = local.id;
     mapQRefs(srcKp, origKpId || local.id, local);
+    // 来源题 id 映射到本机对应题 id（跨设备/跨次生成 id 不同时按题干匹配对上）
+    const srcRefKey = origKpId || local.id;
+    const mapSrcQid = qid => {
+      const hit = refMap[srcRefKey + '|' + qid];
+      return (hit && hit.qId) || qid;
+    };
     // 练习组自定义名跟着合并过来，但不覆盖本机已经改过的名字
     if (!local.name && srcKp.name) local.name = srcKp.name;
     mergeProgressItem(local, {
@@ -6641,18 +7090,47 @@ function mergeProjectInto(target, srcProject) {
       masteredAt: srcKp.masteredAt || null,
       inWrongBook: !!srcKp.inWrongBook,
       wrongCycles: srcKp.wrongCycles || 0,
-      streaks: questionStreaks(srcKp)
+      streaks: remapStatsByQid(questionStreaks(srcKp), mapSrcQid),
+      drill: srcKp.drill ? { rounds: srcKp.drillRounds || 0, stats: remapStatsByQid(drillFullStats(srcKp), mapSrcQid) } : undefined
     });
+    // 模拟考历史与题目快照：把来源题/组 id 映射到本机对应 id 后按 id 去重并入
+    mergeExamHistoryRecords(local, srcKp.examHistory, srcKp.examSnaps, 20, mapSrcQid, mapKpId);
     updated++;
   });
   // 收藏夹：按夹名并入，只收能对上题的引用
+  const folderIdMap = {};
   if (typeof favMergeFromProject === 'function') favMergeFromProject(target, srcProject, refMap);
-  return { added, updated };
+  (srcProject.favoriteFolders || []).forEach(sf => {
+    if (!sf || !sf.id) return;
+    const tf = (target.favoriteFolders || []).find(f => f && f.name === sf.name);
+    if (tf) folderIdMap[sf.id] = tf.id;
+  });
+  // 后加的数据对象同样跟着合并，不再在“合并”路径静默丢失
+  target.papers = mergePapersRecordsInto(target.papers, srcProject.papers, mapKpId);
+  const srcDrafts = srcProject.paperDrafts || (srcProject.paperDraft ? [srcProject.paperDraft] : []);
+  target.paperDrafts = mergePaperDraftsInto(target.paperDrafts, srcDrafts, mapKpId);
+  if (target.paperDraft) delete target.paperDraft;
+  target.drillSessions = mergeDrillSessionsInto(target.drillSessions, srcProject.drillSessions, kpIdMap, folderIdMap);
+  return {
+    added,
+    updated,
+    papersAdded: Math.max(0, (target.papers || []).length - papersBefore),
+    draftsAdded: Math.max(0, (target.paperDrafts || []).length - draftsBefore)
+  };
+}
+
+// 合并结果提示里的补充说明：只在真有新卷子/新草稿并入时追加，避免“更新 0 条”让人误以为没合进来
+function mergeExtraSummaryText(res) {
+  if (!res) return '';
+  const parts = [];
+  if (res.papersAdded > 0) parts.push('新卷子 ' + res.papersAdded + ' 份');
+  if (res.draftsAdded > 0) parts.push('新草稿 ' + res.draftsAdded + ' 份');
+  return parts.length ? '；另并入' + parts.join('、') : '';
 }
 
 // 整份备份合并：项目先认 id，再认名字；都对不上就作为新项目
 function mergeAllProjects(projectList) {
-  let addedProjects = 0, mergedProjects = 0, addedKPs = 0, updatedKPs = 0;
+  let addedProjects = 0, mergedProjects = 0, addedKPs = 0, updatedKPs = 0, papersAdded = 0, draftsAdded = 0;
   (projectList || []).forEach(src => {
     let local = data.projects.find(p => p.id === src.id)
              || data.projects.find(p => p.name === src.name);
@@ -6672,8 +7150,10 @@ function mergeAllProjects(projectList) {
     mergedProjects++;
     addedKPs += r.added;
     updatedKPs += r.updated;
+    papersAdded += r.papersAdded || 0;
+    draftsAdded += r.draftsAdded || 0;
   });
-  return { addedProjects, mergedProjects, addedKPs, updatedKPs };
+  return { addedProjects, mergedProjects, addedKPs, updatedKPs, papersAdded, draftsAdded };
 }
 
 // 应用一张进度卡：只改已有知识点的进度，不新增题目
@@ -6719,7 +7199,7 @@ function importData(event) {
           return;
         }
         data.currentKP = null; data.currentQuestion = null;
-        renderBank(); renderStudy(); updateTopBar();
+        renderBank(); renderStudy(); renderDrillList(); updateTopBar();
         toast('进度已合并：' + res.matched + ' 条更新' + (res.missing ? '，' + res.missing + ' 条本机没有（跳过）' : ''), 'success');
         return;
       }
@@ -6731,7 +7211,7 @@ function importData(event) {
         const kpCount = (p.kps || []).length;
         const choice = confirm(
           '检测到题库：' + pName + '（' + kpCount + ' 个知识点）\n\n' +
-          '"确定" = 合并到当前项目 "' + proj().name + '"（推荐，两边进度逐条取优）\n' +
+          '"确定" = 合并到当前项目 "' + proj().name + '"（推荐：进度逐条取优，模考记录、已交卷卷子、草稿与练习存档一并合并）\n' +
           '"取消" = 作为独立的新项目添加'
         );
         if (!choice) {
@@ -6748,7 +7228,7 @@ function importData(event) {
           if (loadImagesFrom(imported.images, false)) saveImageBank();
           data.currentKP = null; data.currentQuestion = null;
           saveData(data);
-          renderBank(); renderStudy(); updateTopBar();
+          renderBank(); renderStudy(); renderDrillList(); updateTopBar();
           toast('"' + finalName + '" 已添加为新项目', 'success');
           return;
         }
@@ -6758,21 +7238,21 @@ function importData(event) {
         if (loadImagesFrom(imported.images, false)) saveImageBank();
         data.currentKP = null; data.currentQuestion = null;
         saveData(data);
-        renderBank(); renderStudy(); updateTopBar();
-        toast('已合并：新增 ' + mergeRes.added + ' 条，更新 ' + mergeRes.updated + ' 条进度', 'success');
+        renderBank(); renderStudy(); renderDrillList(); updateTopBar();
+        toast('已合并：新增 ' + mergeRes.added + ' 条，更新 ' + mergeRes.updated + ' 条进度' + mergeExtraSummaryText(mergeRes), 'success');
         return;
       }
 
       // ── Full backup (multi-project or explicit full_backup type) ──
       if (imported.projects && (imported.type === 'full_backup' || imported.projects.length > 1)) {
-        const doMerge = confirm('检测到 ' + imported.projects.length + ' 个项目的完整备份。\n\n"确定" = 合并（推荐，保留本机进度，逐条取优）\n"取消" = 其他处理方式');
+        const doMerge = confirm('检测到 ' + imported.projects.length + ' 个项目的完整备份。\n\n"确定" = 合并（推荐：进度逐条取优，模考历史、已交卷卷子、草稿与练习存档一并合并）\n"取消" = 其他处理方式');
         if (doMerge) {
           const r = mergeAllProjects(imported.projects);
           if (loadImagesFrom(imported.images, false)) saveImageBank();
           data.currentKP = null; data.currentQuestion = null;
           saveData(data);
-          renderBank(); renderStudy(); updateTopBar();
-          toast('已合并：更新 ' + r.updatedKPs + ' 条进度，新增 ' + r.addedKPs + ' 条知识点', 'success');
+          renderBank(); renderStudy(); renderDrillList(); updateTopBar();
+          toast('已合并：更新 ' + r.updatedKPs + ' 条进度，新增 ' + r.addedKPs + ' 条知识点' + mergeExtraSummaryText(r), 'success');
           return;
         }
         if (confirm('是否改为「覆盖恢复」？\n\n"确定" = 用备份替换本机全部数据（会丢弃本机现有进度；旧版备份不含图片时保留本机图片库）\n"取消" = 不导入')) {
@@ -6784,7 +7264,7 @@ function importData(event) {
           }
           data.currentKP = null; data.currentQuestion = null;
           saveData(data);
-          renderBank(); renderStudy(); updateTopBar();
+          renderBank(); renderStudy(); renderDrillList(); updateTopBar();
           toast(imported.projects.length + ' 个项目已恢复', 'success');
           return;
         }
@@ -6810,7 +7290,7 @@ function importData(event) {
       proj().coolingPool = [];
       if (loadImagesFrom(imported.images, false)) saveImageBank();
       saveData(data);
-      renderBank(); renderStudy(); updateTopBar();
+      renderBank(); renderStudy(); renderDrillList(); updateTopBar();
       toast('已导入 ' + importKPs.length + ' 个知识点', 'success');
     } catch (e) {
       toast('导入失败：' + e.message, 'error');
@@ -6822,12 +7302,12 @@ function importData(event) {
 
 function clearAll() {
   const p = proj();
-  if (!confirm('确定要清空项目"' + p.name + '"的所有题库数据吗？此操作不可恢复！')) return;
-  const removedImgs = projectImageIds(p);
+  if (!confirm('确定要清空项目"' + p.name + '"的全部数据吗？\n\n会清空题库、收藏夹、练习存档（接着练进度）、模考与练习记录、已交卷记录和未交卷草稿，此操作不可恢复！')) return;
+  const removedImgs = projectRetainedImageIds(p);
   const stillUsed = new Set();
   data.projects.forEach(other => {
     if (other.id === p.id) return;
-    projectImageIds(other).forEach(imgId => stillUsed.add(imgId));
+    projectRetainedImageIds(other).forEach(imgId => stillUsed.add(imgId));
   });
   let cleaned = 0;
   removedImgs.forEach(imgId => {
@@ -6835,15 +7315,39 @@ function clearAll() {
     if (imageBank[imgId]) { delete imageBank[imgId]; cleaned++; }
   });
   if (cleaned) saveImageBank();
+  // 先停掉进行中的计时/自动保存，避免清空后定时器又把旧状态写回来
+  if (typeof examState !== 'undefined' && examState) {
+    if (examState.timer) clearInterval(examState.timer);
+    examState = null;
+  }
+  if (typeof paperDraftTimer !== 'undefined' && paperDraftTimer) {
+    clearTimeout(paperDraftTimer);
+    paperDraftTimer = null;
+  }
+  if (typeof drillState !== 'undefined' && drillState) drillState = null;
   p.kps = [];
   if (typeof favFolders === 'function') p.favoriteFolders = [];
+  p.papers = [];
+  p.paperDrafts = [];
+  if (p.paperDraft) delete p.paperDraft;
+  p.drillSessions = {};
   p.coolingPool = [];
   p.lastKilled = null;
   p._celebrated = false;
   p.activeBatch = 1;
   p.stats = { today: todayKey(), count: 0, correct: 0, attempts: 0 };
+  data.currentKP = null;
+  data.currentQuestion = null;
   saveData(data);
-  renderBank(); renderStudy(); updateTopBar();
+  ['examCard', 'examResult', 'drillCard', 'drillDone'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  });
+  const listCard = document.getElementById('drillListCard');
+  if (listCard) listCard.style.display = '';
+  const histOv = document.getElementById('drillHistOverlay');
+  if (histOv) histOv.remove();
+  renderBank(); renderStudy(); renderDrillList(); updateTopBar();
   toast('项目"' + p.name + '"的数据已清空', 'info');
 }
 
@@ -6962,7 +7466,8 @@ function switchTab(name) {
   const activeTab = document.querySelector('.tab-btn.active');
   if (activeTab && activeTab.dataset.tab === 'drill' && name !== 'drill' &&
       typeof examIsActive === 'function' && examIsActive()) {
-    if (!confirm('当前考试还没交卷。离开练习页后计时会继续，已答内容会保留，之后可以从「练习」页回来继续。确定离开吗？')) return;
+    if (!confirm('当前考试还没交卷。离开练习页会暂停计时并保留已答内容，回到「练习」页可继续。确定离开吗？')) return;
+    if (typeof leaveExamView === 'function') leaveExamView();
   }
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
   document.querySelector(`[data-tab="${name}"]`).classList.add('active');
@@ -6971,9 +7476,11 @@ function switchTab(name) {
   if (name === 'bank') renderBank();
   if (name === 'study') renderStudy();
   if (name === 'drill') {
-    // 切到练习页：正在模拟作业就回到卷面，正在练习就回到题目，否则显示练习组列表
-    if (examState && examKp()) {
-      if (examState.submitted) showExamResultCard();
+    // 切到练习页：有未交卷或刚交卷的考试就回到卷面/结果页，正在练习就回到题目，否则显示练习组列表
+    const hasExam = !!examState && (examIsActive() || !!examState.submitted || !!examState.result);
+    if (hasExam) {
+      if (typeof returnExamView === 'function') returnExamView();
+      else if (examState.submitted) showExamResultCard();
       else { showExamCard(); renderExamQuestion(); }
     }
     else if (drillState && (typeof drillSourceOk === 'function' ? drillSourceOk() : drillKp())) { if (drillState.finished) showDrillDone(); else { showDrillCard(); renderDrillQuestion(); } }
@@ -7388,7 +7895,7 @@ function renderDrillList() {
         </div>
         <div class="drill-btns">
           <button class="btn btn-sm btn-primary" onclick="startDrill(${jsStr(kp.id)},'seq')" title="${startTitle}">${startLabel}</button>
-          <button class="btn btn-sm" onclick="startExam(${jsStr(kp.id)})" title="整份原题重做：计时、交卷、算总分">📝 模拟考试</button>
+          <button class="btn btn-sm" onclick="startExam(${jsStr(kp.id)})" title="整份原题重做：计时、交卷、算总分（中途离开练习页会暂停计时并保留作答）">📝 模拟考试</button>
           ${hist.length ? `<button class="btn btn-sm btn-ghost" onclick="openDrillExamHistory(${jsStr(kp.id)})" title="查看历次模拟考试并回看答卷">📜 模考记录${hist.length > 1 ? '（' + hist.length + '）' : ''}</button>` : ''}
           ${s.wrong ? `<button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'wrong')" title="只刷这一组里做错过的题">🔁 只练错题</button>` : ''}
           ${(s.wrong + s.partial) ? `<button class="btn btn-sm btn-ghost" onclick="startDrill(${jsStr(kp.id)},'weak')" title="只刷做错或没全对的题，全对的跳过">🎯 只练没全对的</button>` : ''}
@@ -7549,20 +8056,31 @@ function drillHasProgress(st) {
   return st.idx > 0 || !!st.answered || (st.wrongIds || []).length > 0 || (st.partialIds || []).length > 0;
 }
 
-// 从模拟作业/试卷切回练习：先把卷面收掉
+// 从模拟作业/试卷切回练习：先把卷面收掉；活动考试需确认，随机卷先存草稿再退出
+// 返回 true 表示可以继续开练习，false 表示用户取消
 function closeExamForDrill() {
-  if (examState) {
-    if (examState.timer) clearInterval(examState.timer);
-    examState = null;
-    const ec = document.getElementById('examCard');
-    const er = document.getElementById('examResult');
-    if (ec) ec.style.display = 'none';
-    if (er) er.style.display = 'none';
+  if (!examState) return true;
+  if (typeof examIsActive === 'function' && examIsActive()) {
+    const inPaper = typeof examActiveHasPaper === 'function' && examActiveHasPaper();
+    const msg = inPaper
+      ? '当前随机卷还没交卷。开始练习会先暂存本卷草稿并退出这场考试（之后可从「卷子记录」继续作答），是否继续？'
+      : '当前模拟考试还没交卷。开始练习会退出本次考试，未交卷的作答不会保留，是否继续？';
+    if (!confirm(msg)) return false;
   }
+  if (examState.paper && !examState.submitted && typeof examStashActivePaper === 'function') {
+    examStashActivePaper();
+  }
+  if (examState.timer) clearInterval(examState.timer);
+  examState = null;
+  const ec = document.getElementById('examCard');
+  const er = document.getElementById('examResult');
+  if (ec) ec.style.display = 'none';
+  if (er) er.style.display = 'none';
+  return true;
 }
 
 function startDrill(kpId, mode, opts) {
-  closeExamForDrill();
+  if (!closeExamForDrill()) return;
   const kp = proj().kps.find(k => k.id === kpId);
   if (!kp) return;
   const m = mode || 'seq';
@@ -7640,7 +8158,7 @@ function drillFolderSnapMatches(snap, folder, p) {
 
 // 收藏夹练习：和练习组同一套引擎，只是来源换成夹、题目跨组
 function startFolderDrill(folderId, mode, opts) {
-  closeExamForDrill();
+  if (!closeExamForDrill()) return;
   const p = proj();
   const folder = favFolders(p).find(f => f.id === folderId);
   if (!folder) return;
@@ -7789,7 +8307,7 @@ function renderDrillQuestion() {
       <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;">
         ${favBtn}
         <button class="btn btn-sm btn-ghost" onclick="drillRestart()" title="清掉这次进度，从第 1 题重新开始">↺ 从头</button>
-        <button class="btn btn-sm btn-ghost" onclick="exitDrill()">退出练习</button>
+        <button class="btn btn-sm btn-ghost" onclick="exitDrill()" title="退出并保存本次练习进度（做过题后下次点「接着练」可继续）">退出练习</button>
       </div>
     </div>
     <div class="progress-bar drill-bar" id="drillProgBar" title="本轮已过 ${done} 题，共 ${total} 题（答错的题会隔几道插回来重做，不重复占名额）"><div class="progress-fill" id="drillProgFill" style="width:${pct}%"></div></div>
@@ -11349,7 +11867,7 @@ function buildJSONQuestion(it, idx, title, bindImage) {
   const allImgs = (imgs || []).slice();
   // 自带 base64 的图：直接进图片库，一个 JSON 就够，不用再选图
   (it.inlineImages || []).forEach((im, k) => {
-    const id = 'json:' + (title || 'inline') + ':inline' + (k + 1) + ':' + uid();
+    const id = im.imageId || ('json:' + (title || 'inline') + ':inline' + (k + 1) + ':' + uid());
     const nm = im.name || ('图' + (im.marker || k + 1));
     imageBank[id] = { dataUrl: im.dataUrl, name: nm };
     allImgs.push({ id, name: nm, marker: im.marker || (k + 1) });
@@ -11443,7 +11961,7 @@ function jsonKnowledgeGroupCount(items) {
 // 三个条件全过才放行（用真实题库对照过：AI 生成的遥感题库 / 学习通导出的周次作业）：
 //   1. 每道题只挂一个知识点出处（knowledge 是单个字符串，或只有一个元素的数组）
 //   2. 题型只用刷题支持的：单选（含判断）、多选、填空、简答（名词解释、论述等归简答）；
-//      共用选项、完型填空、带小问的主观题、带图题都不收
+//      共用选项、完型填空、带小问的主观题不收；带图题可收（刷题与练习引擎优先渲染题级 q.images）
 //   3. 按出处分组后，至少一半的知识点组包含两种以上受支持的题型（防"一堆单题知识点标签"）
 function jsonStudyEligibility(items, unsupportedCount) {
   const list = items || [];
@@ -11477,7 +11995,6 @@ function jsonStudyEligibility(items, unsupportedCount) {
   if (res.multiKnowledge) res.reasons.push(`有 ${res.multiKnowledge} 题同时挂了多个知识点`);
   if (res.badKinds.length) res.reasons.push('有刷题不收的题型：' + res.badKinds.join('、'));
   if (res.hasParts) res.reasons.push(`有 ${res.hasParts} 道带小问的主观题`);
-  if (res.hasImages) res.reasons.push(`有 ${res.hasImages} 道带图的题`);
   if (!res.groups) res.reasons.push('没有能按知识点分组的内容');
   else if (res.crossType * 2 < res.groups) res.reasons.push(`知识点不成套（${res.groups} 个知识点里只有 ${res.crossType} 个包含两种以上题型）`);
   res.ok = res.reasons.length === 0;
@@ -11582,15 +12099,59 @@ function jsonClearSelection() {
 async function jsonFilesChosen(ev) {
   const files = Array.from((ev && ev.target && ev.target.files) || []);
   if (!files.length) return;
+  const st = document.getElementById('jsonStatus');
+  if (st) st.textContent = '正在读取并压缩内嵌图片…';
   _jsonState.files = [];
   for (const f of files) {
     const base = f.name.replace(/\.[^.]+$/, '');
+    const rec = { name: f.name, base, fid: uid(), parsed: null };
     let parsed;
     try { parsed = parseQuestionJSON(await f.text()); }
     catch (e) { parsed = { ok: false, err: '读取失败：' + String(e && e.message || e) }; }
-    _jsonState.files.push({ name: f.name, base, parsed });
+    if (parsed && parsed.ok) {
+      try { await normalizeJsonInlineImages(parsed, rec.fid); } catch (e) {}
+    }
+    rec.parsed = parsed;
+    _jsonState.files.push(rec);
   }
+  if (st) st.textContent = '';
   renderJsonPreview();
+}
+
+// 把内嵌 base64 图片统一压到最长边 900px JPEG（与原图比 base64 不会越压越大，同一份 JSON 里同一张图只存一份 imageBank id）；
+// 无法解码的坏图从 inlineImages 移除并记入 it.badImages，由预览与导入拦截点名提示
+async function normalizeJsonInlineImages(parsed, fid) {
+  const cache = new Map();
+  const idByUrl = new Map();
+  let imgSeq = 0;
+  const compressOne = dataUrl => {
+    if (cache.has(dataUrl)) return cache.get(dataUrl);
+    const p = (async () => {
+      try {
+        const m = String(dataUrl).match(/^data:image\/[a-z0-9.+-]+;base64,([\s\S]+)$/i);
+        if (!m) return null;
+        const bin = atob(m[1].replace(/\s+/g, ''));
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return await imageBytesToDataUrl(bytes, 'image/jpeg');
+      } catch (e) { return null; }
+    })();
+    cache.set(dataUrl, p);
+    return p;
+  };
+  for (const it of (parsed && parsed.items) || []) {
+    const list = Array.isArray(it.inlineImages) ? it.inlineImages : [];
+    const keep = [];
+    for (const im of list) {
+      const out = await compressOne(im.dataUrl);
+      if (!out) { it.badImages = (it.badImages || 0) + 1; continue; }
+      im.dataUrl = out;
+      if (!idByUrl.has(out)) idByUrl.set(out, 'json:' + (fid || 'inline') + ':inline' + (++imgSeq));
+      im.imageId = idByUrl.get(out);
+      keep.push(im);
+    }
+    it.inlineImages = keep;
+  }
 }
 
 async function jsonImagesChosen(ev) {
@@ -11599,7 +12160,8 @@ async function jsonImagesChosen(ev) {
   let ok = 0;
   let bad = 0;
   for (const f of files) {
-    const key = f.name.replace(/\.[^.]+$/, '').replace(/^.*[_\-]/, '');
+    // 用完整去后缀文件名做 key，不再砍掉前缀，避免两份 JSON 各自的 img1.png 互相覆盖
+    const key = f.name.replace(/\.[^.]+$/, '');
     try {
       const buf = await f.arrayBuffer();
       const dataUrl = await imageBytesToDataUrl(new Uint8Array(buf), imageMimeByName(f.name));
@@ -11608,13 +12170,46 @@ async function jsonImagesChosen(ev) {
     } catch (e) { bad++; }
   }
   const st = document.getElementById('jsonStatus');
-  if (st) st.textContent = `图片读入 ${ok} 张` + (bad ? `，${bad} 张读不了（格式不支持）` : '') + '。图片按文件名 imgN 配对题目里的 {img:N}。';
+  if (st) st.textContent = `旧版配图读入 ${ok} 张` + (bad ? `，${bad} 张读不了（格式不支持）` : '') + '。按文件名 imgN 或「文件名_imgN」与 {"img": N} 配对。';
   renderJsonPreview();
 }
 
 function jsonImageKey(fileBase, n) {
-  return _jsonState.images[fileBase + '_img' + n] ? fileBase + '_img' + n
-    : (_jsonState.images['img' + n] ? 'img' + n : '');
+  const raw = String(n == null ? '' : n).trim();
+  const ns = raw.replace(/^img/i, '');
+  const k1 = String(fileBase || '') + '_img' + ns;
+  const k2 = 'img' + ns;
+  const k3 = ns;
+  if (_jsonState.images[k1]) return k1;
+  if (_jsonState.images[k2]) return k2;
+  if (_jsonState.images[k3]) return k3;
+  return '';
+}
+
+// 返回这份解析结果里缺图的题目清单（纯函数，便于单测）：外部占位没配上图片、图片写的是链接/路径、内嵌图数据损坏
+function jsonMissingImageRows(parsed, hasExtImg) {
+  const out = [];
+  if (!parsed || !parsed.ok) return out;
+  (parsed.items || []).forEach(it => {
+    const parts = [];
+    const unpaired = (it.images || []).filter(n => !(hasExtImg && hasExtImg(n)));
+    if (unpaired.length) {
+      const looksLikeUrlOrPath = unpaired.some(v => /^(https?:|data:|blob:|\/|\\|[a-zA-Z]:\\)/i.test(String(v)) || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(String(v)));
+      if (looksLikeUrlOrPath) {
+        parts.push('有 ' + unpaired.length + ' 处图片写的是网址/本机路径/文件名，不是内嵌图片数据（如 ' + escapeJsonBrief(unpaired[0]) + '）');
+      } else {
+        parts.push('有 ' + unpaired.length + ' 处图片占位未配上图片文件（' + unpaired.map(n => 'img' + String(n).replace(/^img/i, '')).join('、') + '）');
+      }
+    }
+    if (it.badImages > 0) parts.push('有 ' + it.badImages + ' 张内嵌图片数据损坏、无法读取');
+    if (parts.length) out.push({ no: String(it.no || ''), label: '第 ' + String(it.no || '—') + ' 题', reasons: parts.join('；') });
+  });
+  return out;
+}
+
+function escapeJsonBrief(s) {
+  const t = String(s == null ? '' : s);
+  return t.length > 40 ? t.slice(0, 40) + '…' : t;
 }
 
 // 给 AI Agent 的出题提示词：没有 API Key 时，把它连同资料发给任意 Agent，按仓库里的 AGENTS.md 规范出 JSON
@@ -11630,8 +12225,9 @@ function agentPromptText() {
     '1. 只依据我给的内容出题；资料里找不到答案就留空，绝不编答案；老师批注、页码、标题、图注、记忆要点等提示语不是考点，不要为它们出题，也不要漏掉真正考点；',
     '2. 先列一份简短的考点清单（考点、出处章节/页码/原文句或录音时间点、依据、建议题型）给我确认，听不清或没覆盖到的标“待核对”；我确认后再出题，我说“直接出”就跳过这步；',
     '3. 每道题用 knowledge 字段标注出处，同一考点用完全相同的 knowledge 字符串，并尽量配齐 单选 / 填空 / 简答 三级题型（缺哪级就按已有题型出）；',
-    '4. 最后输出一个合法 JSON（放在代码块里），并提醒我保存为 .json 后在「导入 → 导入题库 JSON」里选文件导入；',
-    '5. 出完自己核对一遍：单选只有一个正确项、多选至少两个正确项、答案能对上选项原文、题型用词符合规范。',
+    '4. 带图题必须把图片直接内嵌进 JSON：题干 body 数组里写 {"img": "data:image/jpeg;base64,..."}（不要用 {"img": 1} 配外部图片文件，不要写网盘链接、本机路径或网络图片 URL）。如果你有运行代码/处理文件的能力，请把图片先压到最长边 900px、JPEG 格式再转 base64，最终直接交付一个自带图片的 .json 文件给我，并告诉我只需导入这一个文件；',
+    '5. 最后输出一个合法 JSON（放在代码块里；如果你能生成文件，优先直接给 .json 文件），并提醒我保存为 .json 后在「导入 → 导入题库 JSON」里选文件导入即可，不需要另外选图片；',
+    '6. 出完自己核对一遍：单选只有一个正确项、多选至少两个正确项、答案能对上选项原文、题型用词符合规范。',
     '',
     '我的资料如下：'
   ].join('\n');
@@ -11674,8 +12270,15 @@ function renderJsonPreview() {
     if (!p.ok) return `<div class="json-file-row"><strong>${escapeHtml(f.name)}</strong> · <span style="color:var(--danger);">${escapeHtml(p.err)}</span></div>`;
     const kinds = Object.keys(p.kinds).map(k => `${kindName[k] || k} ${p.kinds[k]}`).join('、');
     const needAns = p.items.filter(x => x.needsAnswer).length;
-    let missImg = 0;
-    p.items.forEach(it => (it.images || []).forEach(n => { if (!jsonImageKey(f.base, n)) missImg++; }));
+    const missRows = jsonMissingImageRows(p, n => !!jsonImageKey(f.base, n));
+    const missNames = missRows.slice(0, 20).map(r => '第 ' + (r.no || '?') + ' 题').join('、') + (missRows.length > 20 ? ` 等 ${missRows.length} 题` : '');
+    const missHtml = missRows.length ? `<div style="margin-top:6px;padding:8px 10px;border:1px solid var(--danger);border-radius:8px;background:rgba(220,38,38,.06);font-size:.8rem;color:var(--danger);line-height:1.65;">
+      <div><strong>⚠ 缺图拦截：${missRows.length} 道题缺图片，本次会拦住导入（题号：${escapeHtml(missNames)}）</strong></div>
+      <details style="margin-top:4px;"><summary style="cursor:pointer;">查看每题具体缺图原因</summary>
+        ${missRows.map(r => `<div>· ${escapeHtml(r.label)}：${escapeHtml(r.reasons)}</div>`).join('')}
+      </details>
+      <div style="margin-top:4px;color:var(--text-secondary);">处理办法：推荐重新生成时让 AI 把图片以 <code>{"img": "data:image/jpeg;base64,..."}</code> 直接写进 JSON；若是旧版 <code>{"img": N}</code> 文件，请在上方「支持的 JSON 格式」底部的「旧版兼容」里选好对应图片，预览不再提示缺图后就能正常导入。</div>
+    </div>` : '';
     const unsup = p.unsupported.length
       ? `<details style="margin-top:4px;"><summary style="font-size:.78rem;cursor:pointer;">暂不支持 ${p.unsupported.length} 题（点开看原因）</summary>` +
         p.unsupported.map(u => `<div style="font-size:.78rem;color:var(--text-muted);">第 ${escapeHtml(u.no)} 题 · ${escapeHtml(u.type || '无题型')} · ${escapeHtml(u.reason)}</div>`).join('') +
@@ -11693,7 +12296,7 @@ function renderJsonPreview() {
       <div style="font-size:.8rem;color:var(--text-secondary);">${escapeHtml(kinds || '—')}</div>
       <div style="font-size:.8rem;color:var(--text-secondary);">${routeLine}</div>
       ${needAns ? `<div style="font-size:.8rem;color:var(--warning);">待补答案 ${needAns} 题（导入后可在题库里补）</div>` : ''}
-      ${missImg ? `<div style="font-size:.8rem;color:var(--warning);">有 ${missImg} 张图没找到对应图片文件（题干里会缺图）</div>` : ''}
+      ${missHtml}
       ${unsup}
     </div>`;
   }).join('');
@@ -11720,6 +12323,25 @@ function renderJsonPreview() {
 function importJsonToBank(mode) {
   const files = _jsonState.files.filter(f => f.parsed.ok && f.parsed.items.length);
   if (!files.length) { toast('没有可导入的题目', 'error'); return; }
+  // 缺图硬拦截：只要有一份可导入文件存在缺图题，整次导入全部取消（不混入任何残题），并点名具体题号与原因
+  const missFiles = [];
+  files.forEach(f => {
+    const rows = jsonMissingImageRows(f.parsed, n => !!jsonImageKey(f.base, n));
+    if (rows.length) missFiles.push({ name: f.name, rows });
+  });
+  if (missFiles.length) {
+    const lines = ['本次导入已取消（一道题都没有写入）。', '', '原因：以下题库里有题目缺图片，直接导入会变成缺图残题：', ''];
+    missFiles.forEach(m => {
+      lines.push('📄 ' + m.name + '（共 ' + m.rows.length + ' 题缺图）');
+      m.rows.slice(0, 25).forEach(r => lines.push('  · ' + r.label + '：' + r.reasons));
+      if (m.rows.length > 25) lines.push('  · ……另有 ' + (m.rows.length - 25) + ' 题，详见页面预览里的缺图清单');
+      lines.push('');
+    });
+    lines.push('怎么处理：', '1）最省事：把资料发给 AI Agent 时用它直接输出【自带内嵌图片】的 JSON（题干里写 {"img": "data:image/jpeg;base64,..."}），拿到后重新选择 JSON 导入即可；', '2）如果这是以前生成的旧版文件（题干里只有 {"img": 1} 这样的数字占位）：点上方「支持的 JSON 格式（点开看）」→ 底部「旧版兼容」→ 选好对应的图片文件，预览里的红色缺图提示消失后再点导入。');
+    alert(lines.join('\n'));
+    toast('已拦住本次导入：有 ' + missFiles.reduce((s, m) => s + m.rows.length, 0) + ' 道题缺图片', 'error');
+    return;
+  }
   if (mode === 'study') {
     const bad = files.find(f => !jsonStudyEligibility(f.parsed.items, f.parsed.unsupported.length).ok);
     if (bad) {
@@ -11739,9 +12361,9 @@ function importJsonToBank(mode) {
         const key = jsonImageKey(f.base, n);
         if (!key) return;
         const rec = _jsonState.images[key];
-        const id = 'json:' + f.base + ':img' + n;
+        const id = 'json:' + (f.fid || f.base) + ':img' + String(n).replace(/^img/i, '');
         imageBank[id] = { dataUrl: rec.dataUrl, name: rec.name };
-        out.push({ id, name: rec.name, marker: n });
+        out.push({ id, name: rec.name, marker: String(n).replace(/^img/i, '') });
       });
       return out;
     };
@@ -11950,6 +12572,8 @@ function examRowKpOf(r, fallbackKp) {
   if (r && r.kpId) {
     const hit = (proj().kps || []).find(k => k && k.id === r.kpId);
     if (hit) return hit;
+    // 行上写明了所属组但该组已不在题库：不回退到别的组，避免借用别组的配图
+    return (fallbackKp && fallbackKp.id === r.kpId) ? fallbackKp : null;
   }
   return fallbackKp || null;
 }
@@ -12111,6 +12735,7 @@ function examRowsHtml(res, opts) {
         <span style="font-size:.82rem;color:var(--text-muted);">/ ${fmtScore(r.sc.full)} 分</span>
       </div>` : '';
     const optsHtml = reviewChoiceOptionsHtml(q, r.a);
+    const qaBtn = o.allowQa ? `<div style="margin-top:8px;"><button class="btn btn-sm btn-ghost" onclick="openExamQaOverlay(${i})" title="按需调用 AI 精讲本题；这道题以前生成过解析会直接复用，不重复调用">🔍 深度解析</button></div>` : '';
     return `<div class="exam-row">
       <div class="exam-row-head">
         <span class="question-type-badge ${badgeClass(q.type, q)}">${escapeHtml(typeLabel)}</span>
@@ -12125,6 +12750,7 @@ function examRowsHtml(res, opts) {
       ${q.explanation ? `<div style="font-size:.85rem;color:var(--text-secondary);margin-top:4px;">解析：${escapeHtml(q.explanation)}</div>` : ''}
       ${q.knowledge ? `<div style="font-size:.8rem;color:var(--text-muted);margin-top:4px;">知识点：${escapeHtml(q.knowledge)}</div>` : ''}
       ${selfBtns}
+      ${qaBtn}
     </div>`;
   }).filter(Boolean).join('');
   return rowsHtml || (onlyBad ? '<p style="color:var(--text-muted);padding:16px 0;">这一次没有做错或没全对的题。</p>' : '');
@@ -12155,7 +12781,14 @@ function startExam(kpId) {
   if (!kp) return;
   const list = drillAllQuestions(kp).filter(x => !x.q.needsAnswer);
   if (!list.length) { toast('这组没有能判分的题（可能都待补答案）', 'error'); return; }
-  if (examIsActive() && !confirm('当前有一场考试还没交卷，开始新考试会放弃它。是否继续？')) return;
+  if (examIsActive()) {
+    const inPaper = typeof examActiveHasPaper === 'function' && examActiveHasPaper();
+    const msg = inPaper
+      ? '当前随机卷还没交卷。开始新考试会先暂存本卷草稿并结束当前作答，是否继续？'
+      : '当前模拟考试还没交卷。开始新考试会退出本次考试，作答不会保留，是否继续？';
+    if (!confirm(msg)) return;
+  }
+  if (typeof examStashActivePaper === 'function') examStashActivePaper();
   if (examState && examState.timer) clearInterval(examState.timer);
   if (drillState && drillHasProgress(drillState)) drillSaveProgress();   // 去考试前把练习进度留住
   drillState = null;
@@ -12191,6 +12824,7 @@ function showExamResultCard() {
 }
 
 function exitExam() {
+  closeExamQaOverlay(false);
   const st = examState;
   if (st && st.paper && !st.submitted) {
     try { if (document.getElementById('examBody')) examSaveInput(); } catch (e) {}
@@ -12222,6 +12856,84 @@ function examElapsedMs(st, now) {
   if (st.submitted || !st.startedAt) return base;
   const t = now === undefined ? Date.now() : now;
   return base + Math.max(0, t - st.startedAt);
+}
+
+// 暂停计时：把当前这段用时并入 elapsedMs，startedAt 置 0 表示当前没在计时段内
+function examPauseTimer(st, now) {
+  if (!st || st.submitted) return;
+  if (st.startedAt) st.elapsedMs = examElapsedMs(st, now);
+  st.startedAt = 0;
+}
+
+function examResumeTimer(st, now) {
+  if (!st || st.submitted || st.startedAt) return;
+  st.startedAt = now === undefined ? Date.now() : now;
+}
+
+function pauseExamClock() {
+  const st = examState;
+  if (!st || st.submitted) return;
+  examPauseTimer(st);
+  if (st.timer) { clearInterval(st.timer); st.timer = null; }
+}
+
+function resumeExamClock() {
+  const st = examState;
+  if (!st || st.submitted || !examIsActive()) return;
+  examResumeTimer(st);
+  if (!st.timer) st.timer = setInterval(examTick, 1000);
+}
+
+// 当前是否正停留在考试卷面上（其他标签页、弹层遮挡都不算在卷面）
+function examOnScreen() {
+  if (typeof document === 'undefined') return false;
+  const tabBtn = document.querySelector('.tab-btn.active');
+  if (!tabBtn || tabBtn.dataset.tab !== 'drill') return false;
+  const view = document.getElementById('view-drill');
+  const card = document.getElementById('examCard');
+  if (!view || view.style.display === 'none' || !card || card.style.display === 'none') return false;
+  return examIsActive();
+}
+
+// 把正在答的随机卷存成草稿（不动 examState，调用方决定后续是退出还是继续）
+function examStashActivePaper() {
+  const st = examState;
+  if (!st || !st.paper || st.submitted || st.result) return false;
+  try { if (document.getElementById('examBody')) examSaveInput(); } catch (e) {}
+  if (typeof paperSaveDraft === 'function') paperSaveDraft();
+  return true;
+}
+
+// 离开卷面（切标签页/页面隐藏）：保存输入、暂停计时、随机卷存草稿
+function leaveExamView() {
+  const st = examState;
+  if (!st || st.submitted) return;
+  try { if (document.getElementById('examBody')) examSaveInput(); } catch (e) {}
+  pauseExamClock();
+  if (st.paper && typeof paperSaveDraft === 'function') paperSaveDraft();
+}
+
+// 回到练习页：还在考的接着计时显示卷面，已交卷的显示结果页
+function returnExamView() {
+  const st = examState;
+  if (!st) return false;
+  if (st.submitted || st.result) {
+    showExamResultCard();
+    renderExamResult();
+    return true;
+  }
+  resumeExamClock();
+  showExamCard();
+  renderExamQuestion();
+  return true;
+}
+
+// 当前这场考试有没有用到某个知识点/练习组（随机卷每题各属一组）
+function examUsesKp(kpId) {
+  const st = examState;
+  if (!st || !kpId) return false;
+  if (st.kpId === kpId) return true;
+  return (st.list || []).some(x => x && x.kpId === kpId);
 }
 
 // 计时：不限时正着数；设了总时长就倒数，到点自动交卷
@@ -12268,6 +12980,12 @@ function examTopBarInfo() {
   };
 }
 function renderExamTopBar() {
+  // 只有停留在练习页卷面上时才把顶栏让给考试；切去别的页不残留考试计时
+  const view = document.getElementById('view-drill');
+  const card = document.getElementById('examCard');
+  if (!view || view.style.display === 'none' || !card || card.style.display === 'none') return false;
+  const tabBtn = document.querySelector('.tab-btn.active');
+  if (tabBtn && tabBtn.dataset && tabBtn.dataset.tab !== 'drill') return false;
   const info = examTopBarInfo();
   if (!info) return false;
   const setText = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
@@ -12309,7 +13027,7 @@ function renderExamQuestion() {
       <span class="exam-head-btns" style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center;">
         ${st.paper ? `<button class="btn btn-sm btn-ghost" onclick="paperPrintWindow(false)" title="按这份卷子的题序和选项顺序打印空白卷，可用纸笔作答">🖨 打印空白卷</button>` : ''}
         <button class="btn btn-sm btn-primary" onclick="examSubmit()">交卷</button>
-        <button class="btn btn-sm btn-ghost" onclick="exitExam()">${st.paper ? '暂存并退出' : '退出（不交卷）'}</button>
+        <button class="btn btn-sm btn-ghost" onclick="exitExam()" title="${st.paper ? '保存草稿并返回列表，之后可从「卷子记录」继续作答（计时暂停）' : '退出本次模拟考试并返回列表（未交卷作答不保留）'}">${st.paper ? '暂存并退出' : '退出（不交卷）'}</button>
       </span>
     </div>`;
 
@@ -12526,7 +13244,7 @@ function pushExamHistory(kp, res) {
   if (!kp.examSnaps || typeof kp.examSnaps !== 'object' || Array.isArray(kp.examSnaps)) kp.examSnaps = {};
   (res.rows || []).forEach(r => {
     if (r.q && r.q.id && !kp.examSnaps[r.q.id]) {
-      const snap = reviewQuestionSnapshot(r.q);
+      const snap = reviewQuestionSnapshot(r.q, kp);
       if (snap) kp.examSnaps[r.q.id] = snap;
     }
   });
@@ -12578,7 +13296,7 @@ function renderExamResult() {
     return t === 'wrong' || t === 'partial';
   }).length;
 
-  const rowsHtml = examRowsHtml(res, { editable: true, kp });
+  const rowsHtml = examRowsHtml(res, { editable: true, kp, allowQa: true });
 
   const hist = (!isPaper && kp ? (kp.examHistory || []) : []).slice(-10).reverse().map(h => {
     const when = examDateTime(h.at);
@@ -12609,17 +13327,16 @@ function renderExamResult() {
         ? `<button class="btn btn-primary" onclick="paperAgain()">🎲 再抽一份</button>
            <button class="btn btn-ghost" onclick="exitExam()">返回列表</button>
            ${badCount ? `<button class="btn" onclick="paperRetry(${jsStr(st.paper.id)}, true)">🎯 只重做错的（${badCount} 题）</button>` : ''}`
-        : `<button class="btn btn-primary" onclick="startExam(${jsStr(kp.id)})">🔁 再做一遍</button>
+        : `${kp ? `<button class="btn btn-primary" onclick="startExam(${jsStr(kp.id)})">🔁 再做一遍</button>` : ''}
            <button class="btn btn-ghost" onclick="exitExam()">返回列表</button>
-           <button class="btn btn-ghost" onclick="startDrill(${jsStr(kp.id)},'weak')">🎯 去练没全对的</button>`}
+           ${kp ? `<button class="btn btn-ghost" onclick="startDrill(${jsStr(kp.id)},'weak')">🎯 去练没全对的</button>` : ''}`}
       <button class="btn btn-ghost" onclick="paperPrintWindow(false)" title="按这份卷子的题序和选项顺序打印空白卷">🖨 打印空白卷</button>
       <button class="btn btn-ghost" onclick="paperPrintWindow(true)" title="卷子后面另起一页附参考答案与解析">🖨 打印答案版</button>
     </div>
-    <h4 style="margin:6px 0;">逐题解析</h4>
-    ${rowsHtml}
+    <h4 style="margin:6px 0;">逐题解析 <span style="font-weight:400;font-size:.78rem;color:var(--text-muted);">· 点每题下方「🔍 深度解析」可让 AI 精讲；同题以前生成过会直接显示，不再重复调用</span></h4>  ${rowsHtml}
     ${isPaper
       ? `<p style="font-size:.85rem;color:var(--text-muted);margin-top:14px;">这份卷子的本次作答已存进「🎲 卷子记录」，之后可以回看答卷、重做整卷或只重做错的。</p>`
-      : `<h4 style="margin:14px 0 6px;">成绩历史（最近 ${Math.min(10, (kp.examHistory || []).length)} 次）</h4>
+      : `<h4 style="margin:14px 0 6px;">成绩历史（最近 ${Math.min(10, ((kp && kp.examHistory) || []).length)} 次）</h4>
          ${hist || '<p style="font-size:.85rem;color:var(--text-muted);">还没有历史记录</p>'}`}`;
 }
 
@@ -12642,7 +13359,74 @@ function openAttemptReview(attempt, snaps, info) {
   renderAttemptReviewOverlay();
 }
 
+// 考试结果页/答卷回顾里深度解析用哪份题对象（纯函数，便于单测）：
+// 题库原题还在且内容与这份卷面一致 → 用原题（共享刷题/练习已生成的解析，新生成的也写回原题）；
+// 原题已改或已删 → 用这份记录的持久快照对象（解析存在快照里，不污染新题也不丢）
+function resolveExamQaQuestion(hitQ, snapQ, snapObj) {
+  if (hitQ && (!snapQ || (typeof qaFingerprint !== 'function' || qaFingerprint(hitQ) === qaFingerprint(snapQ)))) return hitQ;
+  if (snapObj) return snapObj;
+  return hitQ || snapQ || null;
+}
+
+function examQaSnapObjForRow(r, fromReview) {
+  if (!r || !r.q) return null;
+  const qid = r.q.id;
+  if (fromReview) return (examReviewState && examReviewState.snaps) ? (examReviewState.snaps[qid] || null) : null;
+  const st = examState;
+  if (!st) return null;
+  if (st.paper) {
+    const rec = (proj().papers || []).find(x => x && x.id === st.paper.id);
+    return rec && rec.snaps ? (rec.snaps[qid] || null) : null;
+  }
+  const kp = proj().kps.find(k => k && k.id === (r.kpId || st.kpId));
+  return kp && kp.examSnaps ? (kp.examSnaps[qid] || null) : null;
+}
+
+function openExamQaOverlay(rowIdx) {
+  const fromReview = !!examReviewState;
+  const res = fromReview ? examReviewState.res : (examState && examState.result);
+  const r = res && res.rows && res.rows[rowIdx];
+  if (!r || !r.q) { toast('这道题的题目快照缺失，无法解析', 'info'); return; }
+  const hit = (typeof paperFindQuestion === 'function') ? paperFindQuestion(r.q.id) : null;
+  const targetQ = resolveExamQaQuestion(hit && hit.q, r.q, examQaSnapObjForRow(r, fromReview));
+  if (!targetQ) { toast('找不到这道题的内容，无法解析', 'info'); return; }
+
+  const prevQ = (typeof qaCurQ !== 'undefined') ? qaCurQ : null;
+  const prevHostId = (typeof qaCurHostId !== 'undefined') ? qaCurHostId : 'drillBody';
+  const prevHost = document.getElementById(prevHostId);
+  const prevHadBar = !!(prevHost && prevHost.querySelector('#qaBar'));
+  closeExamQaOverlay(false);
+
+  const ov = document.createElement('div');
+  ov.id = 'examQaOverlay';
+  ov.className = 'qv-overlay';
+  ov.innerHTML = `<div class="qv-card exam-review-card" role="dialog" aria-label="单题深度解析" style="max-width:760px;">
+    <div class="exam-review-head">
+      <h3 style="margin:0;font-size:1rem;">🔍 深度解析 · 第 ${rowIdx + 1} 题</h3>
+      <button class="btn btn-sm" onclick="closeExamQaOverlay()">✕ 关闭</button>
+    </div>
+    <div class="exam-review-body">
+      <div class="question-text" style="margin-bottom:10px;">${escapeHtml(targetQ.text || '（无题干）')}</div>
+      <div data-qa-host id="examQaHost"></div>
+    </div>
+  </div>`;
+  ov._prevQa = { q: prevQ, hostId: prevHostId, hadBar: prevHadBar };
+  ov.onclick = function (e) { if (e.target === ov) closeExamQaOverlay(); };
+  document.body.appendChild(ov);
+  if (typeof qaMount === 'function') qaMount(targetQ, 'examQaHost');
+}
+
+function closeExamQaOverlay(restore) {
+  const old = document.getElementById('examQaOverlay');
+  const prev = old && old._prevQa;
+  if (old) old.remove();
+  if (restore === false) return;
+  if (typeof qaClearHosts === 'function') qaClearHosts();
+  if (prev && prev.hadBar && prev.q && typeof qaMount === 'function') qaMount(prev.q, prev.hostId);
+}
+
 function closeAttemptReview() {
+  closeExamQaOverlay(false);
   examReviewState = null;
   const ov = document.getElementById('examReviewOverlay');
   if (ov) ov.remove();
@@ -12680,7 +13464,7 @@ function renderAttemptReviewOverlay() {
         <button class="btn btn-sm" onclick="closeAttemptReview()">✕ 关闭</button>
       </div>
     </div>
-    <div class="exam-review-body">${examRowsHtml(st.res, { editable: false, kp: info.kp || null, onlyBad: st.onlyBad })}</div>
+    <div class="exam-review-body">${examRowsHtml(st.res, { editable: false, kp: info.kp || null, onlyBad: st.onlyBad, allowQa: true })}</div>
   </div>`;
 }
 
@@ -12789,6 +13573,24 @@ function examSelfCustom(qId) {
   const y = window.scrollY;
   renderExamResult();
   window.scrollTo(0, y);
+}
+
+// 切到后台/最小化时暂停计时（兑现“离开卷面不计时”）；回到卷面才恢复，切去了别的标签页不自动恢复
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('visibilitychange', function () {
+    if (typeof examIsActive !== 'function' || !examIsActive()) return;
+    if (document.visibilityState === 'hidden') {
+      leaveExamView();
+    } else if (examOnScreen()) {
+      resumeExamClock();
+    }
+  });
+  window.addEventListener('pagehide', function () {
+    if (typeof examIsActive === 'function' && examIsActive()) pauseExamClock();
+  });
+  window.addEventListener('pageshow', function () {
+    if (typeof examIsActive === 'function' && examIsActive() && examOnScreen()) resumeExamClock();
+  });
 }
 
 
@@ -12962,11 +13764,13 @@ function qaBarHtml(q) {
 // 答完才挂解析条：题目主体渲染时还没有"已作答"这回事，所以放在判分之后
 // 练习和刷题各有各的容器，同一时刻只留一份，避免 id 撞车后按钮点到别人家
 let qaCurQ = null;
+let qaCurHostId = 'drillBody';
 
 function qaMount(q, hostId) {
   const host = document.getElementById(hostId || 'drillBody');
   if (!host) return;
   qaCurQ = q;
+  qaCurHostId = host.id;
   // 只摘掉别处的解析条，别动人家的题面
   document.querySelectorAll('[data-qa-host]').forEach(h => {
     if (h.id === host.id) return;
@@ -13022,8 +13826,9 @@ function qaConfirmOpen(isRegen) {
   o.innerHTML = `<div class="overlay-card qa-confirm">
     <div style="font-size:1.9rem;line-height:1;">🔍</div>
     <h3>${isRegen ? '重新生成这道题的解析？' : '这道题要调用一次 AI 解析'}</h3>
-    <p>解析会直接讲答案和每个错项，没作答前点开会剧透。<br>
-    生成后存在本地，以后再看不会重复调用；只有点「重新生成」才会再花一次。</p>
+    <p>${isRegen
+      ? '会重新调用一次 AI（这次会再花一次），用当前题目内容覆盖这份解析。<br>之前聊过的追问记录会保留。'
+      : '会按这道题做一次 AI 解析：核对题目自洽、讲考点，并按题型讲清选项、每空依据或得分点，再给易混点和记法。<br>生成后存在本地，以后再看不再调用；只有点「重新生成」才会再花一次。'}</p>
     <div class="btn-row" style="justify-content:center;margin-top:0;">
       <button class="btn btn-ghost" onclick="qaConfirmClose()">先不用</button>
       <button class="btn btn-primary" onclick="qaRun()">开始解析</button>
@@ -13043,6 +13848,7 @@ async function qaRun() {
   if (!q || qaBusy) return;
   qaConfirmClose();
   if (!(settings.apiKey || '').trim()) {
+    if (typeof closeExamQaOverlay === 'function') closeExamQaOverlay(false);
     toast('请先在「设置」页填写 API Key', 'error');
     switchTab('settings');
     return;
@@ -13146,6 +13952,7 @@ async function qaAsk() {
   const text = (ta.value || '').trim();
   if (!text) { ta.focus(); return; }
   if (!(settings.apiKey || '').trim()) {
+    if (typeof closeExamQaOverlay === 'function') closeExamQaOverlay(false);
     toast('请先在「设置」页填写 API Key', 'error');
     switchTab('settings');
     return;
@@ -13937,6 +14744,7 @@ function renderPaperPanel() {
         <div class="paper-sec-head"><span>时长</span></div>
         <div class="paper-inline">
           <input type="number" id="paperLimit" min="0" max="300" value="0" style="width:88px;"> 分钟，0 或留空 = 不限时
+          <div style="font-size:.76rem;color:var(--text-muted);margin-top:4px;width:100%;">限时内做完主动交卷；到点未交会自动交卷；中途切页或切到后台会暂停计时。</div>
         </div>
       </div>
 
@@ -14006,7 +14814,14 @@ function paperGenerate() {
 
 function startPaper(items, cfg, opts) {
   if (!items || !items.length) { toast('没有抽到题', 'error'); return; }
-  if (typeof examIsActive === 'function' && examIsActive() && !confirm('当前有一场考试还没交卷，开始新卷会放弃它。是否继续？')) return;
+  if (typeof examIsActive === 'function' && examIsActive()) {
+    const inPaper = typeof examActiveHasPaper === 'function' && examActiveHasPaper();
+    const msg = inPaper
+      ? '当前随机卷还没交卷。开始新卷会先暂存本卷草稿并结束当前作答，是否继续？'
+      : '当前模拟考试还没交卷。开始新卷会退出本次考试，作答不会保留，是否继续？';
+    if (!confirm(msg)) return;
+  }
+  if (typeof examStashActivePaper === 'function') examStashActivePaper();
   if (drillState && drillHasProgress(drillState)) drillSaveProgress();
   drillState = null;
   if (examState && examState.timer) clearInterval(examState.timer);
@@ -14032,7 +14847,8 @@ function startPaper(items, cfg, opts) {
   const snaps = Object.assign({}, o.snaps || {});
   items.forEach(x => {
     if (x.q && x.q.id && !snaps[x.q.id]) {
-      const snap = reviewQuestionSnapshot(x.q);
+      const xkp = (proj().kps || []).find(k => k && k.id === x.kpId) || null;
+      const snap = reviewQuestionSnapshot(x.q, xkp);
       if (snap) snaps[x.q.id] = snap;
     }
   });
@@ -14185,7 +15001,17 @@ function paperResumeDraft(draftId) {
   const di = draftId ? drafts.findIndex(x => x.id === draftId) : 0;
   if (draftId && di < 0) { renderPaperHist(); return; }
   const at = di >= 0 ? di : 0;
-  const d = drafts[at];
+  const draftIdToOpen = drafts[at].id;
+  if (typeof examIsActive === 'function' && examIsActive()) {
+    const samePaper = !!(examState.paper && examState.paper.id === draftIdToOpen);
+    if (!examState.paper) {
+      if (!confirm('当前模拟考试还没交卷。继续这份草稿会退出本次考试，未交卷的作答不会保留。是否继续？')) return;
+    } else {
+      // 正在答的随机卷（无论是这一份还是另一份）先把最新作答写进草稿
+      if (typeof examStashActivePaper === 'function') examStashActivePaper();
+    }
+  }
+  const d = drafts.find(x => x && x.id === draftIdToOpen);
   if (!d) { renderPaperHist(); return; }
   const cfg = d.cfg || {};
   const list = [];
@@ -14223,7 +15049,8 @@ function paperResumeDraft(draftId) {
   const snaps = Object.assign({}, d.snaps || {});
   list.forEach(x => {
     if (x.q && x.q.id && !snaps[x.q.id]) {
-      const snap = reviewQuestionSnapshot(x.q);
+      const xkp = (proj().kps || []).find(k => k && k.id === x.kpId) || null;
+      const snap = reviewQuestionSnapshot(x.q, xkp);
       if (snap) snaps[x.q.id] = snap;
     }
   });
@@ -14737,10 +15564,11 @@ function paperPrintWindow(answers) {
   const st = examState;
   if (!st || !st.list || !st.list.length) { toast('没有可打印的卷子', 'error'); return; }
   const kp0 = examKp();
+  const kpMain = (st.kpId ? (proj().kps || []).find(k => k && k.id === st.kpId) : null) || kp0;
   const items = st.list.map(x => ({ q: x.q, view: x.view || null, kpId: x.kpId || (kp0 && kp0.id) || '' }));
   const title = st.paper
     ? (st.paper.title || (st.paper.cfg && st.paper.cfg.title) || '随机组卷')
-    : ((proj().name || '随机组卷') + ' · 模拟考试');
+    : (kpDisplayTitle(kpMain, '练习组') + ' · 模拟考试');
   const html = paperPrintHtml(items, { title: title, kps: proj().kps || [], bank: imageBank, answers: !!answers });
   const w = window.open('', '_paper_print');
   if (!w) { toast('打印窗口被浏览器拦截了，请允许弹出窗口后重试', 'error'); return; }
