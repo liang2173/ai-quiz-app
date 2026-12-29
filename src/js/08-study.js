@@ -942,8 +942,9 @@ function showFeedback(isCorrect, explanation, answer, tier) {
   if (explanation) {
     fb.innerHTML += `<div class="explanation">${escapeHtml(explanation)}</div>`;
   }
-  // "查看原知识点" + "加入错题本" + micro tip
-  if (kp && kp.content) {
+  // "查看原知识点" + "加入错题本" + micro tip：有 kpText 时展示完整知识点正文，否则回退 kp.content
+  const origKpText = kp ? String(kp.kpText || kp.content || '').trim() : '';
+  if (origKpText) {
     const tips = [
       '选对了 ≠ 真正记住了。试着闭上眼睛自己复述一遍。',
       '你能不靠选项就把这个知识点的完整意思写出来吗？',
@@ -957,9 +958,7 @@ function showFeedback(isCorrect, explanation, answer, tier) {
         <span style="font-size:.78rem;cursor:pointer;user-select:none;color:var(--text-muted);" onclick="reportBadQuestion()">答案有误？点此纠正</span>
       </div>
       <div style="font-size:.7rem;color:var(--text-muted);margin-top:6px;opacity:.7;">💭 ${tip}</div>
-      <div id="originalKPContent" style="display:none;margin-top:6px;padding:10px;background:rgba(0,0,0,.03);border-radius:6px;font-size:.82rem;line-height:1.7;color:var(--text);font-weight:400;width:100%;">
-        ${escapeHtml(kp.content)}
-      </div>
+      <div id="originalKPContent" style="display:none;margin-top:8px;padding:12px 14px;background:var(--card, #fff);border:1px solid rgba(0,0,0,.09);border-radius:8px;font-size:.86rem;line-height:1.75;color:var(--text);font-weight:400;width:100%;white-space:pre-wrap;word-break:break-word;max-height:50vh;overflow-y:auto;text-align:left;box-shadow:0 1px 3px rgba(0,0,0,.05);">${escapeHtml(origKpText)}</div>
     </div>`;
   }
   // 答完才给「深度解析」，和练习页同一套
@@ -1071,7 +1070,8 @@ function showKPOriginal(kpId) {
         <h3 style="margin:0;">📖 知识点原文</h3>
         <button class="btn btn-sm" onclick="document.getElementById('kpOriginalOverlay').remove()">✕ 关闭</button>
       </div>
-      <div style="white-space:pre-wrap;line-height:1.8;font-size:.9rem;">${escapeHtml(kp.content || '(无原文)')}</div>
+      ${kp.kpText ? `<div style="font-size:.8rem;color:var(--text-muted);margin-bottom:8px;">${escapeHtml(kp.content || '')}</div>` : ''}
+      <div style="white-space:pre-wrap;word-break:break-word;line-height:1.8;font-size:.9rem;">${escapeHtml(kp.kpText || kp.content || '(无原文)')}</div>
     </div>`;
   document.body.appendChild(overlay);
   overlay.onclick = function(e) { if (e.target === overlay) overlay.remove(); };
@@ -1372,6 +1372,7 @@ function viewKPQuestions(kpId) {
         </div>
       </div>
       <p style="font-size:.78rem;color:var(--text-muted);margin-bottom:12px;">${drillMeta}</p>
+      ${String(kp.kpText || kp.content || '').trim() ? `<div style="font-size:.8rem;font-weight:600;color:var(--text-secondary);margin-bottom:4px;">📖 知识点原文</div><div style="white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:.84rem;line-height:1.75;margin-bottom:14px;max-height:40vh;overflow-y:auto;">${escapeHtml(String(kp.kpText || kp.content || '').trim())}</div>` : ''}
       ${questionsHtml || '<p style="color:var(--text-muted);">该知识点暂无题目</p>'}
     </div>`;
   document.body.appendChild(overlay);

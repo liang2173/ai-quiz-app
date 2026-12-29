@@ -796,6 +796,8 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helv
       <div style="font-size:.8rem;color:var(--text-muted);line-height:1.7;margin-top:6px;">
         顶层是题目数组，或带 <code>questions</code> / <code>items</code> / <code>data</code> 字段。每道题：<br>
         <code>no</code> 题号 · <code>type</code> 题型 · <code>score</code> 分值 · <code>body</code> 题干（字符串数组；带图题的图写成 <code>{"img": "data:image/jpeg;base64,..."}</code> 内嵌在题干里）· <code>options</code> 选项 · <code>subquestions</code> 共用选项题的小题 · <code>answer</code> 答案 · <code>analysis</code> 解析 · <code>knowledge</code> 知识点及出处（相同字符串归为一个知识点，建议同一考点配齐单选 / 填空 / 简答）<br>
+        可选 <code>kpText</code>：该知识点的完整原知识点正文（多行用 <code>\n</code> 分隔）。同一 <code>knowledge</code> 下写在任一题或每题上均可；导入后答题反馈区的「📖 查看原知识点」会直接展开这段正文，卡片标题仍显示 <code>knowledge</code> 短名称。同名知识点重复导入时不会重复建卡，会自动用新 <code>kpText</code> 原地补全正文并保留刷题进度。<br>
+
         认得的题型：单选、多选、填空、共用选项、简答、名词解释、案例分析、组合题、资料题、计算题、完型填空（含每空带一组选项的题组式完型填空）。<br>
         带图题说明：推荐让 AI Agent 直接把图片以 <code>{"img": "data:image/jpeg;base64,..."}</code> 内嵌进 JSON，交付<b>一个</b> <code>.json</code> 文件。选好 JSON 直接导入即可，程序会自动把内嵌图压缩到最长边 900px；若图片数据损坏或还是未配图占位，会在预览里点名具体题号并拦住本次导入，不会生成缺图残题。
         <details style="margin-top:8px;">
@@ -4756,8 +4758,9 @@ function showFeedback(isCorrect, explanation, answer, tier) {
   if (explanation) {
     fb.innerHTML += `<div class="explanation">${escapeHtml(explanation)}</div>`;
   }
-  // "查看原知识点" + "加入错题本" + micro tip
-  if (kp && kp.content) {
+  // "查看原知识点" + "加入错题本" + micro tip：有 kpText 时展示完整知识点正文，否则回退 kp.content
+  const origKpText = kp ? String(kp.kpText || kp.content || '').trim() : '';
+  if (origKpText) {
     const tips = [
       '选对了 ≠ 真正记住了。试着闭上眼睛自己复述一遍。',
       '你能不靠选项就把这个知识点的完整意思写出来吗？',
@@ -4771,9 +4774,7 @@ function showFeedback(isCorrect, explanation, answer, tier) {
         <span style="font-size:.78rem;cursor:pointer;user-select:none;color:var(--text-muted);" onclick="reportBadQuestion()">答案有误？点此纠正</span>
       </div>
       <div style="font-size:.7rem;color:var(--text-muted);margin-top:6px;opacity:.7;">💭 ${tip}</div>
-      <div id="originalKPContent" style="display:none;margin-top:6px;padding:10px;background:rgba(0,0,0,.03);border-radius:6px;font-size:.82rem;line-height:1.7;color:var(--text);font-weight:400;width:100%;">
-        ${escapeHtml(kp.content)}
-      </div>
+      <div id="originalKPContent" style="display:none;margin-top:8px;padding:12px 14px;background:var(--card, #fff);border:1px solid rgba(0,0,0,.09);border-radius:8px;font-size:.86rem;line-height:1.75;color:var(--text);font-weight:400;width:100%;white-space:pre-wrap;word-break:break-word;max-height:50vh;overflow-y:auto;text-align:left;box-shadow:0 1px 3px rgba(0,0,0,.05);">${escapeHtml(origKpText)}</div>
     </div>`;
   }
   // 答完才给「深度解析」，和练习页同一套
@@ -4885,7 +4886,8 @@ function showKPOriginal(kpId) {
         <h3 style="margin:0;">📖 知识点原文</h3>
         <button class="btn btn-sm" onclick="document.getElementById('kpOriginalOverlay').remove()">✕ 关闭</button>
       </div>
-      <div style="white-space:pre-wrap;line-height:1.8;font-size:.9rem;">${escapeHtml(kp.content || '(无原文)')}</div>
+      ${kp.kpText ? `<div style="font-size:.8rem;color:var(--text-muted);margin-bottom:8px;">${escapeHtml(kp.content || '')}</div>` : ''}
+      <div style="white-space:pre-wrap;word-break:break-word;line-height:1.8;font-size:.9rem;">${escapeHtml(kp.kpText || kp.content || '(无原文)')}</div>
     </div>`;
   document.body.appendChild(overlay);
   overlay.onclick = function(e) { if (e.target === overlay) overlay.remove(); };
@@ -5186,6 +5188,7 @@ function viewKPQuestions(kpId) {
         </div>
       </div>
       <p style="font-size:.78rem;color:var(--text-muted);margin-bottom:12px;">${drillMeta}</p>
+      ${String(kp.kpText || kp.content || '').trim() ? `<div style="font-size:.8rem;font-weight:600;color:var(--text-secondary);margin-bottom:4px;">📖 知识点原文</div><div style="white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:.84rem;line-height:1.75;margin-bottom:14px;max-height:40vh;overflow-y:auto;">${escapeHtml(String(kp.kpText || kp.content || '').trim())}</div>` : ''}
       ${questionsHtml || '<p style="color:var(--text-muted);">该知识点暂无题目</p>'}
     </div>`;
   document.body.appendChild(overlay);
@@ -11752,6 +11755,8 @@ function normalizeQuestionItem(raw, idx) {
   const analysis = Array.isArray(raw.analysis) ? raw.analysis.join('\n') : String(raw.analysis || '');
   const knowledgeList = Array.isArray(raw.knowledge) ? raw.knowledge.map(x => String(x == null ? '' : x).trim()).filter(Boolean) : null;
   const knowledge = knowledgeList ? knowledgeList.join('、') : String(raw.knowledge || '');
+  // 可选 kpText：该知识点的完整背诵正文，与卡片标题（knowledge → content）分离存放
+  const kpText = String(raw.kpText != null ? raw.kpText : (raw.kpContent != null ? raw.kpContent : '')).trim();
   const answer = String(raw.answer == null ? '' : raw.answer).trim();
   const score = parseFloat(raw.score);
 
@@ -11767,6 +11772,7 @@ function normalizeQuestionItem(raw, idx) {
     explanation: analysis.trim(),
     knowledge: knowledge.trim(),
     knowledgeCount: knowledgeList ? knowledgeList.length : (knowledge.trim() ? 1 : 0),
+    kpText,
     options: [],
     subs: null,
     blanks: null,
@@ -12060,9 +12066,11 @@ function buildJSONKPs(items, title, bindImage) {
     });
     const order = getLevelOrder({ questions });
     if (!order.length) return;
+    const kpText = group.items.map(x => String((x.it && x.it.kpText) || '').trim()).find(Boolean) || '';
     out.push({
       id: uid(),
       content: group.knowledge || (title + ' · 未标注出处'),
+      kpText,
       tags: ['导入题库', 'JSON'],
       source: title,
       questions,
@@ -12239,6 +12247,7 @@ function agentPromptText() {
     '2. 先列一份简短的考点清单（考点、出处章节/页码/原文句或录音时间点、依据、建议题型）给我确认，听不清或没覆盖到的标“待核对”；我确认后再出题，我说“直接出”就跳过这步；',
     '3. 每道题用 knowledge 字段标注出处，同一考点用完全相同的 knowledge 字符串，并尽量配齐 单选 / 填空 / 简答 三级题型（缺哪级就按已有题型出）；',
     '4. 带图题必须把图片直接内嵌进 JSON：题干 body 数组里写 {"img": "data:image/jpeg;base64,..."}（不要用 {"img": 1} 配外部图片文件，不要写网盘链接、本机路径或网络图片 URL）。如果你有运行代码/处理文件的能力，请把图片先压到最长边 900px、JPEG 格式再转 base64，最终直接交付一个自带图片的 .json 文件给我，并告诉我只需导入这一个文件；',
+    '4.5 每个考点尽量附带可选字段 kpText（字符串）：写这个考点完整的原文段落或背诵要点（多行用 \n 分行，可含公式与易错提醒），同一 knowledge 下的每道题写相同的 kpText（或至少在该组一道题上写全）；程序会把它单独放进知识点的「查看原知识点」展开区，卡片标题仍然只显示 knowledge 短名称；',
     '5. 最后输出一个合法 JSON（放在代码块里；如果你能生成文件，优先直接给 .json 文件），并提醒我保存为 .json 后在「导入 → 导入题库 JSON」里选文件导入即可，不需要另外选图片；',
     '6. 出完自己核对一遍：单选只有一个正确项、多选至少两个正确项、答案能对上选项原文、题型用词符合规范。',
     '',
@@ -12304,10 +12313,13 @@ function renderJsonPreview() {
       : (elig.ok
         ? `按 knowledge 拆成 ${kGroups} 个知识点 → 刷题（选择→填空→简答晋级）`
         : `不符合刷题的三级题库结构 → 只能作为整份练习组导入（${escapeHtml(elig.reasons.join('；'))}）`);
+    const kpTextGroups = new Set(p.items.filter(x => x.kpText && x.knowledge).map(x => x.knowledge)).size;
+    const kpTextLine = kpTextGroups ? `<div style="font-size:.78rem;color:var(--success);margin-top:2px;">📖 已为 ${kpTextGroups} 个知识点内置完整「原知识点」正文（答题后可展开查看；已导入的同名知识点会原地补全正文、保留刷题进度）</div>` : '';
     return `<div class="json-file-row">
       <div><strong>${escapeHtml(f.name)}</strong> · 识别 ${p.items.length}/${p.total} 题</div>
       <div style="font-size:.8rem;color:var(--text-secondary);">${escapeHtml(kinds || '—')}</div>
       <div style="font-size:.8rem;color:var(--text-secondary);">${routeLine}</div>
+      ${kpTextLine}
       ${needAns ? `<div style="font-size:.8rem;color:var(--warning);">待补答案 ${needAns} 题（导入后可在题库里补）</div>` : ''}
       ${missHtml}
       ${unsup}
@@ -12387,14 +12399,26 @@ function importJsonToBank(mode) {
     }
   });
   saveImageBank();
-  // 同一份题库再导一次：出处（知识点名）已经在刷题里的跳过，免得出现两份一样的知识点
-  const existedContents = new Set(p.kps.filter(k => !k.drill).map(k => String(k.content || '').trim()));
-  let dupSkipped = 0;
+  // 同一份题库再导一次：同名知识点不重复建卡片；若这次 JSON 带了新的 kpText 正文，原地补全旧卡片的原知识点正文（不动题目与刷题进度）
+  const existedByContent = new Map();
+  p.kps.filter(k => !k.drill).forEach(k => {
+    const key = String(k.content || '').trim();
+    if (!existedByContent.has(key)) existedByContent.set(key, k);
+  });
+  let dupSkipped = 0, kpTextBackfilled = 0;
   const freshStudy = [];
   studyKPs.forEach(kp => {
     const key = String(kp.content || '').trim();
-    if (existedContents.has(key)) { dupSkipped++; return; }
-    existedContents.add(key);
+    const exist = existedByContent.get(key);
+    if (exist) {
+      if (kp.kpText && String(exist.kpText || '').trim() !== kp.kpText) {
+        exist.kpText = kp.kpText;
+        kpTextBackfilled++;
+      }
+      dupSkipped++;
+      return;
+    }
+    existedByContent.set(key, kp);
     freshStudy.push(kp);
   });
   const hadRegular = p.kps.some(k => !k.drill);
@@ -12411,6 +12435,7 @@ function importJsonToBank(mode) {
     parts.push(`已按知识点导入 ${freshStudy.length} 个知识点（${n} 题）到刷题`);
   }
   if (dupSkipped) parts.push(`跳过 ${dupSkipped} 个已存在的知识点`);
+  if (kpTextBackfilled) parts.push(`已为 ${kpTextBackfilled} 个已导入的知识点补全「原知识点」正文（原刷题进度保留）`);
   if (drillKPs.length) {
     const n = drillKPs.reduce((s, k) => s + drillAllQuestions(k).length, 0);
     parts.push(`已导入 ${drillKPs.length} 个练习组（${n} 题）`);
@@ -12420,7 +12445,7 @@ function importJsonToBank(mode) {
   jsonReset();
   renderBank();
   renderDrillList();
-  if (freshStudy.length) {
+  if (freshStudy.length || kpTextBackfilled) {
     if (typeof updateBatchSelect === 'function') updateBatchSelect();
     if (typeof renderStudy === 'function') renderStudy();
   }

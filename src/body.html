@@ -272,6 +272,8 @@
       <div style="font-size:.8rem;color:var(--text-muted);line-height:1.7;margin-top:6px;">
         顶层是题目数组，或带 <code>questions</code> / <code>items</code> / <code>data</code> 字段。每道题：<br>
         <code>no</code> 题号 · <code>type</code> 题型 · <code>score</code> 分值 · <code>body</code> 题干（字符串数组；带图题的图写成 <code>{"img": "data:image/jpeg;base64,..."}</code> 内嵌在题干里）· <code>options</code> 选项 · <code>subquestions</code> 共用选项题的小题 · <code>answer</code> 答案 · <code>analysis</code> 解析 · <code>knowledge</code> 知识点及出处（相同字符串归为一个知识点，建议同一考点配齐单选 / 填空 / 简答）<br>
+        可选 <code>kpText</code>：该知识点的完整原知识点正文（多行用 <code>\n</code> 分隔）。同一 <code>knowledge</code> 下写在任一题或每题上均可；导入后答题反馈区的「📖 查看原知识点」会直接展开这段正文，卡片标题仍显示 <code>knowledge</code> 短名称。同名知识点重复导入时不会重复建卡，会自动用新 <code>kpText</code> 原地补全正文并保留刷题进度。<br>
+
         认得的题型：单选、多选、填空、共用选项、简答、名词解释、案例分析、组合题、资料题、计算题、完型填空（含每空带一组选项的题组式完型填空）。<br>
         带图题说明：推荐让 AI Agent 直接把图片以 <code>{"img": "data:image/jpeg;base64,..."}</code> 内嵌进 JSON，交付<b>一个</b> <code>.json</code> 文件。选好 JSON 直接导入即可，程序会自动把内嵌图压缩到最长边 900px；若图片数据损坏或还是未配图占位，会在预览里点名具体题号并拦住本次导入，不会生成缺图残题。
         <details style="margin-top:8px;">

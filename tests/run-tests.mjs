@@ -64,7 +64,7 @@ const src = [
   read('13-extract.js').match(/const JUDGE_FALSE = [^\n]+;/)[0],
   read('13-extract.js').match(/const EX_RISK_RE = [^\n]+;/)[0],
   read('04-engine.js').match(/const DEFAULT_REVIEW_DAYS = [^\n]+;/)[0],
-  fn('04-engine.js', 'answerableQs'),
+  fn('04-engine.js', 'answerableQs'), fn('01-utility.js', 'isClozeGroup'), fn('01-utility.js', 'isSharedGroup'), fn('01-utility.js', 'sharedSubAnswerIdx'), fn('01-utility.js', 'clozeSubAnswerIdx'), fn('01-utility.js', 'sharedAnswerString'), fn('01-utility.js', 'clozeAnswerString'),
   fn('04-engine.js', 'isPendingKP'),
   fn('07-ui-state.js', 'topBarProgressModel'),
   fn('04-engine.js', 'getLevelOrder'),
@@ -3472,6 +3472,116 @@ test('仅了解按钮状态：简答题看自身，选择/填空看本知识点�
   const emptyKp = { questions: { short_answer: [] } };
   assert.equal(understandBtnState(emptyKp, c).active, false);
   assert.ok(understandBtnState(emptyKp, c).tip.includes('没有简答题'));
+});
+
+
+console.log('\n[33] JSON 导入 kpText 原知识点正文与原进度保留');
+
+test('kpText 解析与组挂载：卡片标题仍是 knowledge 短名，正文进 kp.kpText；不带 kpText 的老 JSON 完全兼容', () => {
+  const body = '一 绪论·1.1 三大学派\n【考纲题型】选择、填空\n▪ 计量学派：1953 舍弗尔\n⚠ 避坑：别把年份记反';
+  const parsed = parseQuestionJSON(JSON.stringify([
+    { no: 1, type: '单选', body: '属于计量学派的是？', options: ['甲', '乙', '丙', '丁'], answer: '甲', knowledge: '一 绪论·1.1 三大学派', kpText: body },
+    { no: 2, type: '填空', body: '代表是____', answer: '舍弗尔', knowledge: '一 绪论·1.1 三大学派' },
+    { no: 3, type: '简答', body: '简述三大学派', answer: '计量、区域、人本', knowledge: '一 绪论·1.1 三大学派' },
+    { no: 4, type: '单选', body: '乙题', options: ['A1', 'B1'], answer: 'A1', knowledge: '一 绪论·1.2 无正文组' }
+  ]));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.items[0].kpText, body);
+  assert.equal(parsed.items[1].kpText, '');
+  const kps = buildJSONKPs(parsed.items, '测试库', null);
+  assert.equal(kps.length, 2);
+  assert.equal(kps[0].content, '一 绪论·1.1 三大学派');
+  assert.equal(kps[0].kpText, body);
+  assert.equal(kps[1].kpText, '');
+  // snapshotForSave 持久化保留 kpText
+  const snap = snapshotForSave({ projects: [{ id: 'p1', name: 't', kps }] });
+  assert.equal(snap.projects[0].kps[0].kpText, body);
+});
+
+test('agentPromptText 与原知识点渲染接线包含 kpText', () => {
+  assert.ok(agentPromptText().includes('kpText'), '软件内 AI 出题提示词应要求输出可选 kpText');
+  assert.ok(fn('16-exam.js', 'normalizeQuestionItem').includes('raw.kpText'), '解析入口应读 kpText');
+  assert.ok(fn('16-exam.js', 'buildJSONKPs').includes('kpText,'), '建卡入口应挂 kpText');
+  const fb = fn('08-study.js', 'showFeedback');
+  assert.ok(fb.includes('kp.kpText || kp.content'), '查看原知识点应优先读 kp.kpText 并回退 kp.content');
+  assert.ok(fb.includes('white-space:pre-wrap'), '查看原知识点展开区必须保留换行');
+  assert.ok(fn('08-study.js', 'showKPOriginal').includes('kp.kpText || kp.content'), '原文弹窗也应优先读 kpText');
+  assert.ok(fn('08-study.js', 'viewKPQuestions').includes('kp.kpText || kp.content'), '题库详情弹窗也应显示完整正文');
+  assert.ok(readFileSync(join(ROOT, 'src/body.html'), 'utf8').includes('<code>kpText</code>'), '导入页格式帮助应说明 kpText');
+});
+
+test('真实 importJsonToBank：已导入旧版（无正文）后再次导入带 kpText 新版，原地补全正文且不重置刷题进度、不重复建卡', () => {
+  const pieces = [
+    fn('01-utility.js', 'uid'), fn('01-utility.js', 'escapeHtml'), fn('01-utility.js', 'jsStr'),
+    fn('01-utility.js', 'stripQuestionTypePrefix'), fn('01-utility.js', 'safeImageDataUrl'),
+    fn('01-utility.js', 'isMultiQuestion'), fn('01-utility.js', 'multiAnswerTexts'), fn('04-engine.js', 'answerableQs'),
+    fn('01-utility.js', 'isClozeGroup'), fn('01-utility.js', 'isSharedGroup'), fn('01-utility.js', 'sharedSubAnswerIdx'), fn('01-utility.js', 'clozeSubAnswerIdx'),
+    fn('01-utility.js', 'sharedAnswerString'), fn('01-utility.js', 'clozeAnswerString'),
+    fn('01-utility.js', 'parseSharedAnswerString'), fn('01-utility.js', 'splitSubParts'), fn('01-utility.js', 'splitSubAnswers'),
+    fn('05-ai-generator.js', 'normOptionText'), fn('08-study.js', 'normalizeFillText'),
+    fn('16-exam.js', 'jsonTypeKind'), fn('16-exam.js', 'parseBlanksFromAnswer'),
+    fn('16-exam.js', 'normalizeQuestionItem'), fn('16-exam.js', 'parseQuestionJSON'),
+    fn('16-exam.js', 'jsonHasKnowledge'), fn('16-exam.js', 'jsonKnowledgeGroups'), fn('16-exam.js', 'jsonKnowledgeGroupCount'),
+    fn('16-exam.js', 'jsonStudyEligibility'), fn('16-exam.js', 'buildJSONQuestion'),
+    fn('16-exam.js', 'buildJSONKP'), fn('16-exam.js', 'buildJSONKPs'),
+    fn('16-exam.js', 'jsonImageKey'), fn('16-exam.js', 'jsonMissingImageRows'),
+    fn('16-exam.js', 'importJsonToBank'), fn('13-drill.js', 'drillAllQuestions'), fn('04-engine.js', 'getLevelOrder')
+  ].join('\n');
+  const setup = `
+    const DEFAULT_REVIEW_DAYS = 2;
+    var _jsonState = { files: [], images: {} };
+    var imageBank = {};
+    var toasts = [];
+    function toast(msg, type) { toasts.push(msg); }
+    function alert() {}
+    var __store = { kps: [] };
+    function proj() { return __store; }
+    var data = {};
+    var savedCount = 0;
+    function saveData() { savedCount++; }
+    function saveImageBank() {}
+    function jsonReset() { _jsonState.files = []; }
+    function renderBank() {} function renderDrillList() {} function renderStudy() {} function updateBatchSelect() {}
+    function assignBatches(list) { list.forEach(k => { k.batch = 1; }); }
+    function __setFiles(arrText, name) {
+      _jsonState.files = [{ fid: 'f1', base: name, parsed: parseQuestionJSON(arrText) }];
+    }
+  `;
+  const sb = vm.createContext({ console, JSON, String, Array, Object, Map, Set, Date, Math });
+  vm.runInContext(pieces + '\n' + setup, sb);
+
+  const mkBank = (withText) => JSON.stringify([
+    { no: 1, type: '单选', body: 'A1', options: ['x', 'y'], answer: 'x', knowledge: 'KP甲', ...(withText ? { kpText: '甲的完整正文\n第二行要点' } : {}) },
+    { no: 2, type: '填空', body: 'A2 ____', answer: 'x', knowledge: 'KP甲' },
+    { no: 3, type: '简答', body: 'A3 简答', answer: '甲', knowledge: 'KP甲' },
+    { no: 4, type: '单选', body: 'B1', options: ['m', 'n'], answer: 'm', knowledge: 'KP乙', ...(withText ? { kpText: '乙的完整正文' } : {}) }
+  ]);
+
+  sb.__setFiles(mkBank(false), '旧版');
+  sb.importJsonToBank('study');
+  assert.equal(sb.__store.kps.length, 2);
+  assert.equal(sb.__store.kps[0].kpText || '', '');
+
+  // 模拟用户已刷题产生进度与错题记录
+  sb.__store.kps[0].streak = 3;
+  sb.__store.kps[0].currentLevel = 'short_answer';
+  const choiceQid = sb.__store.kps[0].questions.choice[0].id;
+  sb.__store.kps[0].questions.choice[0].streak = 5;
+  sb.__store.kps[0].inWrongBook = true;
+
+  // 再次导入带 kpText 的新版（同名覆盖补正文）
+  sb.__setFiles(mkBank(true), '新版');
+  sb.importJsonToBank('study');
+  assert.equal(sb.__store.kps.length, 2, '同名重复导入不得新建重复卡片');
+  assert.equal(sb.__store.kps[0].kpText, '甲的完整正文\n第二行要点');
+  assert.equal(sb.__store.kps[1].kpText, '乙的完整正文');
+  assert.equal(sb.__store.kps[0].content, 'KP甲', '卡片标题仍是短名称');
+  assert.equal(sb.__store.kps[0].streak, 3, '原知识点 streak 必须保留');
+  assert.equal(sb.__store.kps[0].currentLevel, 'short_answer', '原晋级层级必须保留');
+  assert.equal(sb.__store.kps[0].questions.choice[0].id, choiceQid, '原题目对象与ID不得重建');
+  assert.equal(sb.__store.kps[0].questions.choice[0].streak, 5, '原题目答题进度必须保留');
+  assert.equal(sb.__store.kps[0].inWrongBook, true, '原错题标记必须保留');
+  assert.ok(sb.toasts.join(' ').includes('补全「原知识点」正文'), 'toast 应提示原地补全了正文');
 });
 
 console.log(`\n${passed} 项通过${process.exitCode ? '，存在失败' : '，全部通过'}\n`);
