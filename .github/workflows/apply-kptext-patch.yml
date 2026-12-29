@@ -1,0 +1,40 @@
+name: Apply kpText patch and rebuild index.html
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/kp-text-fix.patch'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply patch if present
+        id: apply
+        run: |
+          if [ ! -f .github/kp-text-fix.patch ]; then
+            echo "Patch file already consumed; nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            git apply --check .github/kp-text-fix.patch
+            git apply .github/kp-text-fix.patch
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Run regression tests and rebuild
+        if: steps.apply.outputs.skip != 'true'
+        run: |
+          node tests/run-tests.mjs
+          node build.mjs
+          cp dist/index.html index.html
+      - name: Commit built bundle and remove one-shot patch
+        if: steps.apply.outputs.skip != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git rm -q .github/kp-text-fix.patch
+          git add -A src tests AGENTS.md SKILL.md README.md README_EN.md index.html index.dev.html
+          git commit -m "feat: support kpText full knowledge-point text in JSON import"
+          git push origin HEAD:master
