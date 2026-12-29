@@ -3584,4 +3584,99 @@ test('真实 importJsonToBank：已导入旧版（无正文）后再次导入带
   assert.ok(sb.toasts.join(' ').includes('补全「原知识点」正文'), 'toast 应提示原地补全了正文');
 });
 
+
+console.log('\n[34] JSON 导入勾选同步更新已有题目内容（题库勘误原地生效）');
+
+test('syncExistingKpContent 与勾选开关：默认不动旧题保护本地纠错；勾选后原地更新题干/答案/解析且完整保留刷题进度', () => {
+  const pieces = [
+    fn('01-utility.js', 'uid'), fn('01-utility.js', 'escapeHtml'), fn('01-utility.js', 'jsStr'),
+    fn('01-utility.js', 'stripQuestionTypePrefix'), fn('01-utility.js', 'safeImageDataUrl'),
+    fn('01-utility.js', 'isMultiQuestion'), fn('01-utility.js', 'multiAnswerTexts'), fn('04-engine.js', 'answerableQs'),
+    fn('01-utility.js', 'isClozeGroup'), fn('01-utility.js', 'isSharedGroup'), fn('01-utility.js', 'sharedSubAnswerIdx'), fn('01-utility.js', 'clozeSubAnswerIdx'),
+    fn('01-utility.js', 'sharedAnswerString'), fn('01-utility.js', 'clozeAnswerString'),
+    fn('01-utility.js', 'parseSharedAnswerString'), fn('01-utility.js', 'splitSubParts'), fn('01-utility.js', 'splitSubAnswers'),
+    fn('05-ai-generator.js', 'normOptionText'), fn('08-study.js', 'normalizeFillText'),
+    fn('08-study.js', 'levenshtein'), fn('08-study.js', 'checkFillAnswer'),
+    fn('16-exam.js', 'jsonTypeKind'), fn('16-exam.js', 'parseBlanksFromAnswer'),
+    fn('16-exam.js', 'normalizeQuestionItem'), fn('16-exam.js', 'parseQuestionJSON'),
+    fn('16-exam.js', 'jsonHasKnowledge'), fn('16-exam.js', 'jsonKnowledgeGroups'), fn('16-exam.js', 'jsonKnowledgeGroupCount'),
+    fn('16-exam.js', 'jsonStudyEligibility'), fn('16-exam.js', 'buildJSONQuestion'),
+    fn('16-exam.js', 'buildJSONKP'), fn('16-exam.js', 'buildJSONKPs'),
+    fn('16-exam.js', 'jsonImageKey'), fn('16-exam.js', 'jsonMissingImageRows'),
+    fn('16-exam.js', 'syncExistingKpContent'), fn('16-exam.js', 'importJsonToBank'),
+    fn('13-drill.js', 'drillAllQuestions'), fn('04-engine.js', 'getLevelOrder')
+  ].join('\n');
+  const setup = `
+    const DEFAULT_REVIEW_DAYS = 2;
+    var _jsonState = { files: [], images: {} };
+    var imageBank = {};
+    var toasts = [];
+    function toast(msg, type) { toasts.push(msg); }
+    function alert() {}
+    var __store = { kps: [] };
+    function proj() { return __store; }
+    var data = {};
+    function saveData() {}
+    function saveImageBank() {}
+    function jsonReset() { _jsonState.files = []; }
+    function renderBank() {} function renderDrillList() {} function renderStudy() {} function updateBatchSelect() {}
+    function assignBatches(list) { list.forEach(k => { k.batch = 1; }); }
+    var __updateFlag = false;
+    var document = { getElementById: function(id) { return id === 'jsonUpdateExisting' ? { checked: __updateFlag } : null; } };
+    function __setUpdate(v) { __updateFlag = v; }
+    function __setFiles(arrText, name) {
+      _jsonState.files = [{ fid: 'f1', base: name, parsed: parseQuestionJSON(arrText) }];
+    }
+  `;
+  const sb = vm.createContext({ console, JSON, String, Array, Object, Map, Set, Date, Math });
+  vm.runInContext(pieces + '\n' + setup, sb);
+
+  const mkBank = (v2) => JSON.stringify([
+    { no: 1, type: '单选', body: 'C1 不变', options: ['甲', '乙'], answer: '甲', knowledge: 'KP甲' },
+    { no: 2, type: '填空', body: v2 ? '新题干：计算机密切相关的是____' : '旧题干____', answer: v2 ? '计算机应用技术，计算机应用' : '计算机应用', analysis: v2 ? '新解析' : '旧解析', knowledge: 'KP甲' },
+    { no: 3, type: '简答', body: 'S1 不变', answer: '简答内容', knowledge: 'KP甲' }
+  ]);
+
+  sb.__setFiles(mkBank(false), '旧版');
+  sb.importJsonToBank('study');
+  const kp = sb.__store.kps[0];
+  const fillQ = kp.questions.fill_blank[0];
+  const fillQid = fillQ.id;
+  fillQ.streak = 2;
+  fillQ.tries = 5;
+  kp.questions.choice[0].understandOnly = true;
+  kp.streak = 3;
+  kp.currentLevel = 'fill_blank';
+  kp.inWrongBook = true;
+
+  // 1) 不勾选：即使导入新版，题目 text/answer 也不被覆盖
+  sb.__setFiles(mkBank(true), '新版');
+  sb.importJsonToBank('study');
+  assert.equal(kp.questions.fill_blank[0].answer, '计算机应用', '未勾选时不得改动已存在题目的答案');
+  assert.ok(kp.questions.fill_blank[0].text.startsWith('旧题干'), '未勾选时不得改动题干');
+
+  // 2) 勾选后导入：原地更新题干、答案、解析，进度与标记全部保留
+  sb.__setUpdate(true);
+  sb.__setFiles(mkBank(true), '新版');
+  sb.importJsonToBank('study');
+  assert.equal(sb.__store.kps.length, 1, '不新增重复卡片');
+  assert.equal(kp.questions.fill_blank[0].text, '新题干：计算机密切相关的是____');
+  assert.equal(kp.questions.fill_blank[0].answer, '计算机应用技术，计算机应用');
+  assert.equal(kp.questions.fill_blank[0].explanation, '新解析');
+  assert.equal(kp.questions.fill_blank[0].id, fillQid, '题目 id 不变');
+  assert.equal(kp.questions.fill_blank[0].streak, 2, '题目连对次数保留');
+  assert.equal(kp.questions.fill_blank[0].tries, 5, '题目作答次数保留');
+  assert.equal(kp.questions.choice[0].understandOnly, true, '仅了解标记保留');
+  assert.equal(kp.streak, 3, '知识点连对进度保留');
+  assert.equal(kp.currentLevel, 'fill_blank', '晋级层级保留');
+  assert.equal(kp.inWrongBook, true, '错题本标记保留');
+  assert.ok(sb.toasts.join(' ').includes('已同步更新'), 'toast 提示已同步更新');
+  assert.ok(sb.checkFillAnswer('计算机应用技术', kp.questions.fill_blank[0].answer), '填 7 字原话判对');
+  assert.ok(sb.checkFillAnswer('计算机应用', kp.questions.fill_blank[0].answer), '填 5 字简称也判对');
+  assert.ok(!sb.checkFillAnswer('协同学', kp.questions.fill_blank[0].answer), '错误答案仍判错');
+
+  // 静态守卫：预览区提供勾选框
+  assert.ok(fn('16-exam.js', 'renderJsonPreview').includes('jsonUpdateExisting'), '预览区需渲染 jsonUpdateExisting 勾选框');
+});
+
 console.log(`\n${passed} 项通过${process.exitCode ? '，存在失败' : '，全部通过'}\n`);

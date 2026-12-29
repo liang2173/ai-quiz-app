@@ -833,10 +833,57 @@ function renderJsonPreview() {
        <button class="btn btn-ghost" onclick="importJsonToBank('drill')" title="不拆知识点、不晋级，整份原题反复刷和模拟考试">作为整份练习组导入（不晋级）</button>`
     : `<button class="btn btn-primary" onclick="importJsonToBank('drill')">导入为练习组（共 ${total} 题）</button>` +
       (studyGroups > 0 ? `<div style="font-size:.78rem;color:var(--warning);margin-top:6px;">有文件不符合刷题的三级题库结构，本次整批只能作为练习组导入。</div>` : '');
+  const updateLabel = canStudy
+    ? `<label style="display:flex;align-items:flex-start;gap:6px;font-size:.8rem;color:var(--text-secondary);margin-bottom:8px;cursor:pointer;line-height:1.5;"><input type="checkbox" id="jsonUpdateExisting" style="margin-top:3px;flex-shrink:0;">同名知识点已存在时，同步更新题目/答案/解析（用于题库错题勘误；保留原刷题进度、晋级层级与错题标记）</label>`
+    : '';
   box.innerHTML = rows + `<div style="margin-top:10px;">
+    ${updateLabel}
     ${importBtns}
     <button class="btn btn-ghost" onclick="jsonClearSelection()">清空</button>
   </div>`;
+}
+
+// 原地同步已有卡片的题目内容（题干/选项/答案/多空/解析），完整保留 id、连对、作答统计、仅了解与卡片进度
+function syncExistingKpContent(existKp, newKp) {
+  let changed = 0;
+  const types = ['choice', 'fill_blank', 'short_answer'];
+  types.forEach(t => {
+    if (!existKp.questions) existKp.questions = {};
+    if (!Array.isArray(existKp.questions[t])) existKp.questions[t] = [];
+    const oldList = existKp.questions[t];
+    const newList = (newKp.questions && newKp.questions[t]) || [];
+    const used = new Set();
+    newList.forEach(nq => {
+      const norm = s => String(s || '').replace(/\s+/g, '');
+      let idx = oldList.findIndex((oq, i) => !used.has(i) && norm(oq.text) === norm(nq.text));
+      if (idx < 0) idx = oldList.findIndex((oq, i) => !used.has(i));
+      if (idx < 0) {
+        oldList.push(nq);
+        changed++;
+        return;
+      }
+      used.add(idx);
+      const oq = oldList[idx];
+      const before = JSON.stringify([oq.text, oq.options, oq.answer, oq.blanks, oq.explanation, oq.multi, oq.judge]);
+      oq.text = nq.text;
+      if (t === 'choice') {
+        oq.options = (nq.options || []).slice();
+        oq.multi = !!nq.multi;
+        oq.judge = !!nq.judge;
+        if (nq.subs) oq.subs = nq.subs; else delete oq.subs;
+      }
+      oq.answer = nq.answer;
+      oq.blanks = nq.blanks ? nq.blanks.slice() : null;
+      oq.explanation = nq.explanation || '';
+      if (nq.score) oq.score = nq.score;
+      if (nq.originType) oq.originType = nq.originType;
+      if (nq.images && nq.images.length) oq.images = nq.images;
+      if (nq.needsAnswer) oq.needsAnswer = true; else delete oq.needsAnswer;
+      const after = JSON.stringify([oq.text, oq.options, oq.answer, oq.blanks, oq.explanation, oq.multi, oq.judge]);
+      if (before !== after) changed++;
+    });
+  });
+  return changed;
 }
 
 function importJsonToBank(mode) {
@@ -899,7 +946,10 @@ function importJsonToBank(mode) {
     const key = String(k.content || '').trim();
     if (!existedByContent.has(key)) existedByContent.set(key, k);
   });
-  let dupSkipped = 0, kpTextBackfilled = 0;
+  const updateExisting = typeof document !== 'undefined' && document.getElementById
+    ? !!((document.getElementById('jsonUpdateExisting') || {}).checked)
+    : false;
+  let dupSkipped = 0, kpTextBackfilled = 0, contentSynced = 0, updatedKpCount = 0;
   const freshStudy = [];
   studyKPs.forEach(kp => {
     const key = String(kp.content || '').trim();
@@ -908,6 +958,11 @@ function importJsonToBank(mode) {
       if (kp.kpText && String(exist.kpText || '').trim() !== kp.kpText) {
         exist.kpText = kp.kpText;
         kpTextBackfilled++;
+      }
+      if (updateExisting) {
+        const nChg = syncExistingKpContent(exist, kp);
+        contentSynced += nChg;
+        updatedKpCount++;
       }
       dupSkipped++;
       return;
@@ -930,16 +985,19 @@ function importJsonToBank(mode) {
   }
   if (dupSkipped) parts.push(`跳过 ${dupSkipped} 个已存在的知识点`);
   if (kpTextBackfilled) parts.push(`已为 ${kpTextBackfilled} 个已导入的知识点补全「原知识点」正文（原刷题进度保留）`);
+  if (updateExisting) parts.push(contentSynced
+    ? `已同步更新 ${updatedKpCount} 个已导入知识点的题目/答案/解析（共 ${contentSynced} 题有变化，原刷题进度保留）`
+    : '已核对已导入知识点，题目内容均为最新（原刷题进度保留）');
   if (drillKPs.length) {
     const n = drillKPs.reduce((s, k) => s + drillAllQuestions(k).length, 0);
     parts.push(`已导入 ${drillKPs.length} 个练习组（${n} 题）`);
   }
   if (!parts.length) parts.push('没有新题目可导入');
-  toast(parts.join('；'), (freshStudy.length || drillKPs.length) ? 'success' : 'info');
+  toast(parts.join('；'), (freshStudy.length || drillKPs.length || updateExisting) ? 'success' : 'info');
   jsonReset();
   renderBank();
   renderDrillList();
-  if (freshStudy.length || kpTextBackfilled) {
+  if (freshStudy.length || kpTextBackfilled || updateExisting) {
     if (typeof updateBatchSelect === 'function') updateBatchSelect();
     if (typeof renderStudy === 'function') renderStudy();
   }
