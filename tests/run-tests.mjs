@@ -3500,6 +3500,7 @@ test('kpText 解析与组挂载：卡片标题仍是 knowledge 短名，正文�
 
 test('agentPromptText 与原知识点渲染接线包含 kpText', () => {
   assert.ok(agentPromptText().includes('kpText'), '软件内 AI 出题提示词应要求输出可选 kpText');
+  assert.ok(agentPromptText().includes('填空题三条铁律'), 'AI 出题提示词应包含填空题防泄底与判分一致铁律');
   assert.ok(fn('16-exam.js', 'normalizeQuestionItem').includes('raw.kpText'), '解析入口应读 kpText');
   assert.ok(fn('16-exam.js', 'buildJSONKPs').includes('kpText,'), '建卡入口应挂 kpText');
   const fb = fn('08-study.js', 'showFeedback');
